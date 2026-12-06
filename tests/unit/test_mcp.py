@@ -117,6 +117,8 @@ def mock_engine(sample_memory, sample_memories):
         "total_uses": 25,
         "by_category": {"convention": 3, "architecture": 2},
     })
+    engine.set_review_status = AsyncMock(return_value=sample_memory)
+    engine.audit = AsyncMock(return_value=[])
 
     return engine
 
@@ -340,6 +342,9 @@ class TestToolSchemas:
             "delete_memory",
             "list_memories",
             "get_stats",
+            "list_pending_reviews",
+            "review_memory",
+            "audit_memories",
         }
 
         assert required_tools.issubset(tool_names)
@@ -1110,6 +1115,95 @@ class TestGetStatsTool:
         assert response.error is None
         call_kwargs = mock_engine.stats.call_args[1]
         assert call_kwargs["project"] == "myproject"
+
+
+class TestReviewTools:
+    """Tests for list_pending_reviews and review_memory."""
+
+    @pytest.mark.asyncio
+    async def test_list_pending_reviews(self, mcp_server, mock_engine):
+        request = MCPRequest(
+            jsonrpc="2.0",
+            method="tools/call",
+            id=1,
+            params={
+                "name": "list_pending_reviews",
+                "arguments": {"project": "demo"},
+            },
+        )
+
+        response = await mcp_server.handle_request(request)
+
+        assert response.error is None
+        call_kwargs = mock_engine.list.call_args[1]
+        assert call_kwargs["project"] == "demo"
+        from runtime_memory.core.models import ReviewStatus
+
+        assert call_kwargs["review_status"] is ReviewStatus.PENDING
+
+    @pytest.mark.asyncio
+    async def test_review_memory_approve(self, mcp_server, mock_engine, sample_memory):
+        request = MCPRequest(
+            jsonrpc="2.0",
+            method="tools/call",
+            id=1,
+            params={
+                "name": "review_memory",
+                "arguments": {"memory_id": sample_memory.id, "decision": "approve"},
+            },
+        )
+
+        response = await mcp_server.handle_request(request)
+
+        assert response.error is None
+        mock_engine.set_review_status.assert_called_once()
+        from runtime_memory.core.models import ReviewStatus
+
+        assert mock_engine.set_review_status.call_args[0][1] is ReviewStatus.APPROVED
+
+    @pytest.mark.asyncio
+    async def test_review_memory_rejects_unknown_decision(self, mcp_server):
+        request = MCPRequest(
+            jsonrpc="2.0",
+            method="tools/call",
+            id=1,
+            params={
+                "name": "review_memory",
+                "arguments": {"memory_id": "abc", "decision": "maybe"},
+            },
+        )
+
+        response = await mcp_server.handle_request(request)
+
+        assert response.error is not None
+
+    @pytest.mark.asyncio
+    async def test_audit_memories(self, mcp_server, mock_engine, sample_memory):
+        from runtime_memory.core.engine import AuditItem
+
+        mock_engine.audit = AsyncMock(
+            return_value=[AuditItem(memory=sample_memory, reasons=["low_trust_origin"])]
+        )
+        request = MCPRequest(
+            jsonrpc="2.0",
+            method="tools/call",
+            id=1,
+            params={
+                "name": "audit_memories",
+                "arguments": {"project": "demo", "limit": 10},
+            },
+        )
+
+        response = await mcp_server.handle_request(request)
+
+        assert response.error is None
+        mock_engine.audit.assert_awaited()
+        call_kwargs = mock_engine.audit.call_args.kwargs
+        assert call_kwargs["project"] == "demo"
+        assert call_kwargs["limit"] == 10
+        payload = json.loads(response.result["content"][0]["text"])
+        assert payload["count"] == 1
+        assert payload["findings"][0]["reasons"] == ["low_trust_origin"]
 
 
 # =============================================================================

@@ -409,6 +409,7 @@ class TestPluginJsonValidation:
         deps = data.get("dependencies", {})
 
         assert "python" in deps
+        assert deps["python"] == ">=3.11"
 
     def test_invalid_plugin_detected(self):
         """Test that validation catches invalid plugin.json."""

@@ -816,6 +816,16 @@ class TestStatsCommand:
         assert "total_memories" in data["storage_stats"]
         assert "by_category" in data["storage_stats"]
 
+    def test_stats_reports_default_extraction(self, runner, mock_engine, monkeypatch):
+        monkeypatch.delenv("RUNTIME_MEMORY_EXTRACTION_MODEL", raising=False)
+        monkeypatch.delenv("RUNTIME_MEMORY_EXTRACTION_PROVIDER", raising=False)
+        with patch("runtime_memory.cli.main.get_engine", return_value=mock_engine):
+            result = runner.invoke(cli, ["stats"])
+
+        assert result.exit_code == 0, result.output
+        assert "Extraction model: gpt-4o-mini (provider=openai)" in result.output
+        assert "Default extraction is gpt-4o-mini on an OpenAI-compatible endpoint." in result.output
+
 
 # =============================================================================
 # Serve Command Tests
@@ -845,36 +855,33 @@ class TestServeCommand:
     def test_serve_rest(self, runner, mock_engine):
         """Test serve with REST option."""
         with patch("runtime_memory.cli.main.get_engine", return_value=mock_engine):
-            # Patch at the server package level since CLI does:
-            # from runtime_memory.server import run_server
-            with patch("runtime_memory.server.run_server") as mock_run:
+            # CLI does `from runtime_memory.server.api import run_server`
+            with patch("runtime_memory.server.api.run_server") as mock_run:
                 result = runner.invoke(cli, ["serve", "--rest"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         assert "REST" in result.output
         mock_run.assert_called_once()
 
     def test_serve_rest_with_port(self, runner, mock_engine):
         """Test serve with custom port."""
         with patch("runtime_memory.cli.main.get_engine", return_value=mock_engine):
-            with patch("runtime_memory.server.run_server") as mock_run:
+            with patch("runtime_memory.server.api.run_server") as mock_run:
                 result = runner.invoke(cli, ["serve", "--rest", "--port", "9000"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         assert "9000" in result.output
-        # Verify port was passed correctly
         call_kwargs = mock_run.call_args.kwargs
         assert call_kwargs.get("port") == 9000
 
     def test_serve_rest_with_host(self, runner, mock_engine):
         """Test serve with custom host."""
         with patch("runtime_memory.cli.main.get_engine", return_value=mock_engine):
-            with patch("runtime_memory.server.run_server") as mock_run:
+            with patch("runtime_memory.server.api.run_server") as mock_run:
                 result = runner.invoke(cli, ["serve", "--rest", "--host", "0.0.0.0"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         assert "0.0.0.0" in result.output
-        # Verify host was passed correctly
         call_kwargs = mock_run.call_args.kwargs
         assert call_kwargs.get("host") == "0.0.0.0"
 

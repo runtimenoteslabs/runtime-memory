@@ -23,13 +23,16 @@ from runtime_memory.core.embeddings import (
 )
 from runtime_memory.core.logging import get_logger
 from runtime_memory.core.models import (
+    LOW_TRUST_ORIGINS,
     ContextResponse,
     Memory,
     MemoryCategory,
     MemoryCreate,
     MemoryScope,
     MemorySource,
+    MemoryTrust,
     MemoryUpdate,
+    ReviewStatus,
     Outcome,
     Relationship,
     RelationType,
@@ -50,6 +53,14 @@ if TYPE_CHECKING:
 _List = builtins.list
 
 logger = get_logger(__name__)
+
+
+@dataclass
+class AuditItem:
+    """One memory flagged by a periodic audit. Retrieval is unchanged."""
+
+    memory: Memory
+    reasons: _List[str]
 
 
 @dataclass
@@ -346,6 +357,10 @@ class MemoryEngine:
         entities: _List[str] | None = None,
         supersedes: str | None = None,
         metadata: dict[str, Any] | None = None,
+        source_session: str | None = None,
+        source_agent: str | None = None,
+        trust: MemoryTrust | None = None,
+        review_status: ReviewStatus | None = None,
     ) -> Memory:
         """Add a new memory.
 
@@ -364,6 +379,10 @@ class MemoryEngine:
             entities: Detected entities (files, functions, etc.).
             supersedes: ID of memory this one replaces.
             metadata: Additional metadata.
+            source_session: Session that produced the memory.
+            source_agent: Agent that produced the memory.
+            trust: Origin tag for audit. Resolved from metadata when omitted.
+            review_status: Optional label. Defaults to approved; retrieval ignores it.
 
         Returns:
             The created Memory, or with ``skip_exact_duplicates`` the stored
@@ -386,6 +405,10 @@ class MemoryEngine:
             project=project,
             scope=scope,
             source=source,
+            source_session=source_session,
+            source_agent=source_agent,
+            trust=trust,
+            review_status=review_status,
             confidence=confidence,
             importance=importance,
             tags=tags or [],
@@ -757,6 +780,8 @@ class MemoryEngine:
         include_archived: bool = False,
         min_score: float | None = None,
         max_score: float | None = None,
+        review_status: ReviewStatus | None = None,
+        trust: MemoryTrust | None = None,
         limit: int = 100,
         offset: int = 0,
         order_by: str = "created_at",
@@ -772,6 +797,8 @@ class MemoryEngine:
             include_archived: Whether to include archived memories.
             min_score: Minimum outcome score filter.
             max_score: Maximum outcome score filter.
+            review_status: Filter by review status.
+            trust: Filter by origin trust.
             limit: Maximum results to return.
             offset: Results offset for pagination.
             order_by: Column to order by.
@@ -790,6 +817,8 @@ class MemoryEngine:
             include_archived=include_archived,
             min_score=min_score,
             max_score=max_score,
+            review_status=review_status,
+            trust=trust,
             limit=limit,
             offset=offset,
             order_by=order_by,
@@ -835,6 +864,69 @@ class MemoryEngine:
 
         logger.debug(f"Recorded {outcome.value} for {len(memories)} memories")
         return memories + credited
+
+    async def set_review_status(
+        self,
+        memory_id: str,
+        status: ReviewStatus,
+    ) -> Memory:
+        """Set an optional review label. Retrieval ignores this field.
+
+        Args:
+            memory_id: Memory to update.
+            status: ``approved``, ``pending``, or ``rejected``.
+
+        Returns:
+            The updated memory.
+        """
+        self._ensure_initialized()
+        memory = await self._storage.get(memory_id)
+        memory.review_status = status
+        memory.updated_at = datetime.now(UTC)
+        updated = await self._storage.update(memory)
+        self._retriever.update_memory(updated, updated.embedding)
+        return updated
+
+    async def audit(
+        self,
+        project: str | None = None,
+        limit: int = 100,
+    ) -> _List[AuditItem]:
+        """Periodic look at the store. Does not change what retrieval injects.
+
+        Flags memories that are left out by the failure gate, that failed more
+        than they worked, that came from a low-trust origin, or that were
+        recalled without an outcome.
+        """
+        self._ensure_initialized()
+        memories = await self._storage.list(
+            project=project,
+            include_archived=False,
+            limit=max(limit * 4, 200),
+        )
+        config = self._retriever.config
+        model = config.outcome_model
+        gate = config.failure_gate if model is not None and config.outcome_weight > 0 else None
+        now = datetime.now(UTC)
+        items: _List[AuditItem] = []
+        for memory in memories:
+            reasons: _List[str] = []
+            origin = str((memory.metadata or {}).get("origin") or "").lower()
+            if memory.trust is MemoryTrust.LOW or origin in LOW_TRUST_ORIGINS:
+                reasons.append("low_trust_origin")
+            if memory.failed > memory.worked:
+                reasons.append("more_failures_than_successes")
+            if gate is not None and model is not None:
+                score = model.score(*model.evidence(memory, now))
+                if score <= gate:
+                    reasons.append("failure_gate")
+            if memory.use_count > 0 and not memory.worked and not memory.failed:
+                reasons.append("used_without_outcome")
+            if reasons:
+                items.append(AuditItem(memory=memory, reasons=reasons))
+            if len(items) >= limit:
+                break
+        return items
 
     async def _credit_counterparts(
         self, failed_ids: _List[str], outcome: Outcome

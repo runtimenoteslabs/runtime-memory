@@ -541,6 +541,8 @@ class MemoryLayerDaemon:
             transcript=session.transcript,
             engine=self._engine,
             project=project,
+            source_session=session.session_id,
+            source_agent="claude-code",
         )
 
         if result.success:

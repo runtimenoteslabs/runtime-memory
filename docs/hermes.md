@@ -26,8 +26,9 @@ hermes config set memory.provider runtimememory
 ```
 
 The distribution is `runtime-memory` and it imports as `runtime_memory`. The
-repository is still named memory-layer, and an unrelated package holds
-`memory-layer` on PyPI, so neither of those names installs this project.
+GitHub repository is `runtimenoteslabs/runtime-memory`. An unrelated package
+holds `memory-layer` on PyPI, so `pip install memory-layer` does not install
+this project.
 
 Restart Hermes, or run `/reset`. Hermes finds the provider through the
 `hermes_agent.memory_providers` entry point, so you do not edit its code or
@@ -70,7 +71,9 @@ beyond the provider name.
 | `RUNTIME_MEMORY_PROJECT` | workspace name | Project scope for memories |
 | `RUNTIME_MEMORY_MIRROR_WRITES` | `true` | Mirror built-in memory writes |
 | `RUNTIME_MEMORY_EXTRACT_ON_END` | `false` | Extract memories at session end |
-| `RUNTIME_MEMORY_EXTRACTION_MODEL` | `claude-sonnet-5` | Claude model for extraction, see How memories are written |
+| `RUNTIME_MEMORY_EXTRACTION_MODEL` | `gpt-4o-mini` | Extraction model id, see How memories are written |
+| `RUNTIME_MEMORY_EXTRACTION_PROVIDER` | `openai` | `openai` (default), `anthropic`, or `auto` (`auto` uses Anthropic only for Claude model ids) |
+| `RUNTIME_MEMORY_EXTRACTION_BASE_URL` | OpenAI default | Chat Completions URL when the provider is OpenAI-compatible |
 | `RUNTIME_MEMORY_SESSION_OUTCOMES` | `true` | Record the session's test verdict at session end, see Outcome feedback |
 | `RUNTIME_MEMORY_ASK_CITATIONS` | `true` | Ask the agent to name the memories it uses |
 | `RUNTIME_MEMORY_HERMES_TRACE` | `hermes-trace.jsonl` beside the store | Path for the trace, or `off` |
@@ -117,16 +120,15 @@ which would bury the curated memories that retrieval depends on.
   they already say, counts the ones the session confirmed, and records which
   stored memory each new one updates, contradicts, or extends.
 
-  `RUNTIME_MEMORY_EXTRACTION_MODEL` picks the model. Extraction reads the whole
-  session, so it can cost more than the agent calls its memories save. Replaying
-  the 27 sessions of the Tier 3 Hermes evaluation through 4.0, extraction cost
-  $1.66 on `claude-sonnet-5` and $0.10 on `claude-haiku-5-5`, against $0.24 of
-  `deepseek-v4-pro` calls saved. Every store Haiku 5.5 wrote kept the note that
-  saved the most calls. The replay held the agent's work fixed, so Sonnet 5 stays
-  the default until a live run confirms Haiku's notes save as much:
+  `RUNTIME_MEMORY_EXTRACTION_MODEL` picks the model. Default is `gpt-4o-mini` on
+  an OpenAI-compatible endpoint (`OPENAI_API_KEY` or `OPENROUTER_API_KEY`). Set
+  `RUNTIME_MEMORY_EXTRACTION_PROVIDER=anthropic` and a Claude model id to use
+  Anthropic. Extraction reads the whole session, so it can cost more than the
+  agent calls its memories save. A 4.0.1 replay of 27 Hermes sessions is recorded
+  in [CHANGELOG.md](../CHANGELOG.md).
 
   ```bash
-  export RUNTIME_MEMORY_EXTRACTION_MODEL=claude-haiku-5-5
+  export RUNTIME_MEMORY_EXTRACTION_MODEL=gpt-4o-mini
   ```
 
 Subagent, cron, and flush contexts read the store but never write to it, so

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import tempfile
@@ -538,9 +539,14 @@ class TestGetEmbeddingProvider:
         assert provider._fixed_embedding == fixed
 
     def test_get_local_provider(self) -> None:
-        """Test getting local provider."""
+        """local is LocalEmbeddingProvider when sentence-transformers is
+        installed, otherwise the documented Null fallback. CI installs without
+        the embedding extra, so both branches have to hold."""
         provider = get_embedding_provider("local")
-        assert isinstance(provider, LocalEmbeddingProvider)
+        if importlib.util.find_spec("sentence_transformers") is None:
+            assert isinstance(provider, NullEmbeddingProvider)
+        else:
+            assert isinstance(provider, LocalEmbeddingProvider)
 
     def test_get_openai_provider(self) -> None:
         """Test getting OpenAI provider."""

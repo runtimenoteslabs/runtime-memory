@@ -31,9 +31,11 @@ from runtime_memory.core.models import (
     MemoryCategory,
     MemoryScope,
     MemorySource,
+    MemoryTrust,
     Outcome,
     Relationship,
     RelationType,
+    ReviewStatus,
 )
 from runtime_memory.core.outcomes import EVIDENCE_OF, OutcomeModel
 
@@ -46,7 +48,7 @@ _List = builtins.list
 logger = get_logger(__name__)
 
 # Schema version for migrations
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 # SQL statements for schema creation
 SCHEMA_SQL = """
@@ -165,6 +167,25 @@ async def _add_outcome_evidence(conn: aiosqlite.Connection) -> None:
         )
 
 
+async def _add_provenance(conn: aiosqlite.Connection) -> None:
+    """Schema 4: source session/agent, trust, and review status.
+
+    Existing rows stay high-trust and approved so a store that already had
+    memories keeps injecting them. New columns are added only if missing,
+    because a store whose version table was reset would otherwise fail to open.
+    """
+    cursor = await conn.execute("PRAGMA table_info(memories)")
+    present = {row[1] for row in await cursor.fetchall()}
+    for column, ddl in (
+        ("source_session", "TEXT"),
+        ("source_agent", "TEXT"),
+        ("trust", "TEXT DEFAULT 'high'"),
+        ("review_status", "TEXT DEFAULT 'approved'"),
+    ):
+        if column not in present:
+            await conn.execute(f"ALTER TABLE memories ADD COLUMN {column} {ddl}")
+
+
 MIGRATIONS: dict[int, str | Callable[[aiosqlite.Connection], Awaitable[None]]] = {
     2: """
         CREATE TABLE IF NOT EXISTS memory_relations (
@@ -182,6 +203,7 @@ MIGRATIONS: dict[int, str | Callable[[aiosqlite.Connection], Awaitable[None]]] =
     # Outcome evidence. Not in SCHEMA_SQL: a new store runs every migration after
     # creating the table, so this is where every store gains the columns.
     3: _add_outcome_evidence,
+    4: _add_provenance,
 }
 
 
@@ -426,9 +448,10 @@ class MemoryStorage:
             INSERT INTO memories (
                 id, content, category, outcome_score, worked, failed, evidence_at,
                 confidence, importance,
-                use_count, project, scope, source, tags, entities, supersedes,
+                use_count, project, scope, source, source_session, source_agent,
+                trust, review_status, tags, entities, supersedes,
                 archived, created_at, updated_at, embedding, metadata
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         params = (
             memory.id,
@@ -444,6 +467,10 @@ class MemoryStorage:
             memory.project,
             memory.scope.value,
             memory.source.value,
+            memory.source_session,
+            memory.source_agent,
+            memory.trust.value,
+            memory.review_status.value,
             json.dumps(memory.tags),
             json.dumps(memory.entities),
             memory.supersedes,
@@ -534,6 +561,7 @@ class MemoryStorage:
                 content = ?, category = ?, outcome_score = ?, worked = ?, failed = ?,
                 evidence_at = ?, confidence = ?,
                 importance = ?, use_count = ?, project = ?, scope = ?, source = ?,
+                source_session = ?, source_agent = ?, trust = ?, review_status = ?,
                 tags = ?, entities = ?, supersedes = ?, archived = ?,
                 updated_at = ?, embedding = ?, metadata = ?
             WHERE id = ?
@@ -551,6 +579,10 @@ class MemoryStorage:
             memory.project,
             memory.scope.value,
             memory.source.value,
+            memory.source_session,
+            memory.source_agent,
+            memory.trust.value,
+            memory.review_status.value,
             json.dumps(memory.tags),
             json.dumps(memory.entities),
             memory.supersedes,
@@ -666,6 +698,8 @@ class MemoryStorage:
         include_archived: bool = False,
         min_score: float | None = None,
         max_score: float | None = None,
+        review_status: ReviewStatus | None = None,
+        trust: MemoryTrust | None = None,
         limit: int = 100,
         offset: int = 0,
         order_by: str = "created_at",
@@ -681,6 +715,8 @@ class MemoryStorage:
             include_archived: Whether to include archived memories.
             min_score: Minimum outcome score.
             max_score: Maximum outcome score.
+            review_status: Filter by review status.
+            trust: Filter by origin trust.
             limit: Maximum results.
             offset: Results offset.
             order_by: Column to order by.
@@ -710,6 +746,14 @@ class MemoryStorage:
         if source is not None:
             conditions.append("source = ?")
             params.append(source.value)
+
+        if review_status is not None:
+            conditions.append("review_status = ?")
+            params.append(review_status.value)
+
+        if trust is not None:
+            conditions.append("trust = ?")
+            params.append(trust.value)
 
         if min_score is not None:
             conditions.append("outcome_score >= ?")
@@ -1310,6 +1354,14 @@ class MemoryStorage:
         Returns:
             Memory instance.
         """
+        keys = set(row.keys())
+
+        def _text(name: str, default: str | None = None) -> str | None:
+            if name not in keys:
+                return default
+            value = row[name]
+            return default if value is None else value
+
         return Memory(
             id=row["id"],
             content=row["content"],
@@ -1324,6 +1376,10 @@ class MemoryStorage:
             project=row["project"],
             scope=MemoryScope(row["scope"]),
             source=MemorySource(row["source"]),
+            source_session=_text("source_session"),
+            source_agent=_text("source_agent"),
+            trust=MemoryTrust(_text("trust", "high") or "high"),
+            review_status=ReviewStatus(_text("review_status", "approved") or "approved"),
             tags=json.loads(row["tags"]) if row["tags"] else [],
             entities=json.loads(row["entities"]) if row["entities"] else [],
             supersedes=row["supersedes"],

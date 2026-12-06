@@ -176,23 +176,32 @@ class ServerConfig(BaseModel):
 
 
 class ExtractionConfig(BaseModel):
-    """LLM extraction configuration."""
+    """LLM extraction configuration.
+
+    ``MemoryExtractor`` reads ``runtime_memory.extraction.extractor.ExtractionConfig``.
+    These settings stay for the settings file and must not drift from that default
+    model id.
+    """
 
     model: str = Field(
-        default="claude-haiku-4-5",
+        default="gpt-4o-mini",
         description="LLM model for extraction",
     )
+    provider: str = Field(
+        default="openai",
+        description="Extraction backend: openai (default) or anthropic",
+    )
     max_tokens: int = Field(
-        default=1000,
+        default=16000,
         ge=100,
-        le=4000,
+        le=32000,
         description="Maximum tokens for extraction response",
     )
     temperature: float = Field(
-        default=0.0,
+        default=0.1,
         ge=0.0,
         le=1.0,
-        description="LLM temperature for extraction",
+        description="LLM temperature for extraction (OpenAI-compatible only)",
     )
     timeout: float = Field(
         default=30.0,

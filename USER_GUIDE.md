@@ -1,6 +1,7 @@
 # Runtime Memory user guide
 
-How to use Runtime Memory with Claude Code and other AI coding assistants.
+How to use Runtime Memory with Hermes Agent, Claude Code, and other MCP clients.
+The same store is shared; Claude Code is one client, not the only one.
 
 ---
 
@@ -19,7 +20,7 @@ between sessions. It keeps:
 ## Setup
 
 ```bash
-# 1. Install, with semantic search, extraction and the MCP server
+# 1. Install. MCP is in the base package; [all] adds embeddings, Anthropic extraction, REST/UI
 pip install "runtime-memory[all]"
 
 # 2. Go to your project
@@ -43,7 +44,12 @@ From the next session on, Claude Code loads relevant memories when it starts.
 The plugin's hooks run without any action from you:
 - At session start, relevant memories are loaded into the session.
 - Before Claude Code compacts its context, extraction stores what the session learned.
-  Extraction needs `ANTHROPIC_API_KEY`.
+  Default extraction is OpenAI-compatible (`gpt-4o-mini`) and needs `OPENAI_API_KEY`
+  or `OPENROUTER_API_KEY`. Anthropic extraction needs
+  `RUNTIME_MEMORY_EXTRACTION_PROVIDER=anthropic` and `ANTHROPIC_API_KEY`.
+- New memories are stored, ranked by outcome, and usable right away. `mem audit`
+  lists notes worth a look. `mem review` can label a memory; retrieval ignores
+  the label.
 - At session end, a summary of the session is generated.
 
 ### Storing something on purpose
@@ -104,6 +110,9 @@ Use these directly in Claude Code:
 | `/memories` | List all stored memories |
 | `/outcome <id> worked` | Mark advice as helpful |
 | `/outcome <id> failed` | Mark advice as unhelpful |
+| `/audit` | Periodic look at the store |
+| `/review` | Optional labels (retrieval ignores them) |
+| `/review approve <id>` | Set the approved label |
 | `/forget <id>` | Archive a memory |
 | `/memory-context` | Get summary of project knowledge |
 
@@ -134,6 +143,13 @@ mem why "keyword"
 
 # Give feedback
 mem outcome <id> worked
+
+# Periodic look at the store
+mem audit
+
+# Optional labels (retrieval ignores them)
+mem review
+mem review approve <id>
 ```
 
 ---

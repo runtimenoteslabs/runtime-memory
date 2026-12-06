@@ -94,43 +94,16 @@ def _env_flag(name: str, default: bool = False) -> bool:
 def _extraction_unavailable_reason() -> str | None:
     """Why session-end extraction cannot run, or None when it can.
 
-    Extraction needs a package and a credential, and the failure without either
+    Extraction needs a provider and a credential, and the failure without either
     is invisible: it happens on a background task at session end, where the
     exception is swallowed so a lost extraction never takes a session with it.
     A provider that reports extraction as on while nothing is ever extracted is
     worse than one that refuses, so the check happens once at startup where it
     can still be said out loud.
-
-    An unset ``ANTHROPIC_API_KEY`` does not mean there is no credential. The SDK
-    also accepts an auth token, a signed-in profile on disk, and workload
-    identity federation, so each documented source is checked before refusing.
-
-    Returns:
-        A reason to show the operator, or None when extraction is usable.
     """
-    try:
-        import anthropic  # noqa: PLC0415
-    except ImportError:
-        return "the anthropic package is not installed (pip install 'runtime-memory[extraction]')"
+    from runtime_memory.extraction.providers import extraction_unavailable_reason
 
-    # Let the SDK apply its own precedence to the environment rather than
-    # reimplementing it. Construction does not raise when nothing resolves.
-    try:
-        client = anthropic.AsyncAnthropic()
-        if getattr(client, "api_key", None) or getattr(client, "auth_token", None):
-            return None
-    except Exception:  # noqa: BLE001 - an unconstructable client is also a refusal
-        pass
-
-    if os.environ.get("ANTHROPIC_FEDERATION_RULE_ID"):
-        return None
-    if (Path.home() / ".config" / "anthropic").exists():
-        return None
-
-    return (
-        "no Anthropic credentials are configured (set ANTHROPIC_API_KEY, or sign "
-        "in with `ant auth login`)"
-    )
+    return extraction_unavailable_reason()
 
 
 def _embedding_provider_name() -> str:
@@ -689,6 +662,8 @@ class RuntimeMemoryProvider(MemoryProvider):
             engine=engine,
             project=self._project,
             recalled=await engine.get_many(list(self._session_recalled)),
+            source_session=self._session_id,
+            source_agent="hermes",
         )
         # Recorded whether or not the extraction succeeded: a failed call is
         # still paid for.
@@ -900,9 +875,16 @@ class RuntimeMemoryProvider(MemoryProvider):
             },
             {
                 "key": "extraction_model",
-                "description": "Claude model for session-end extraction",
+                "description": "Model id for session-end extraction (Anthropic or OpenAI-compatible)",
                 "default": DEFAULT_EXTRACTION_MODEL,
                 "env_var": EXTRACTION_MODEL_ENV,
+                "type": "text",
+            },
+            {
+                "key": "extraction_provider",
+                "description": "Extraction backend: openai (default) or anthropic",
+                "default": "openai",
+                "env_var": "RUNTIME_MEMORY_EXTRACTION_PROVIDER",
                 "type": "text",
             },
         ]

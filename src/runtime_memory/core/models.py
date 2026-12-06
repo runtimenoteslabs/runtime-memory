@@ -110,6 +110,53 @@ class MemorySource(str, Enum):
     """Imported from external source (file, task system)."""
 
 
+class MemoryTrust(str, Enum):
+    """Origin tag for audit. Retrieval does not use this as a gate."""
+
+    HIGH = "high"
+    """Explicit ``mem add`` or a conversation extraction with no repo/tool origin."""
+
+    LOW = "low"
+    """Copied from a repository, tool output, or ingest. Still injected immediately."""
+
+
+class ReviewStatus(str, Enum):
+    """Optional label. Retrieval ignores this; outcome ranking decides use."""
+
+    APPROVED = "approved"
+    """Default for every new memory."""
+
+    PENDING = "pending"
+    """Optional label from ``mem review``. Does not hold the memory out."""
+
+    REJECTED = "rejected"
+    """Optional label from ``mem review``. Archive to remove a memory."""
+
+
+LOW_TRUST_ORIGINS = frozenset({"repo", "repository", "tool", "tool_output", "file", "ingest"})
+"""Metadata ``origin`` values tagged low-trust for ``mem audit``."""
+
+
+def default_trust_and_review(
+    source: MemorySource,
+    metadata: dict[str, Any] | None = None,
+    trust: MemoryTrust | None = None,
+    review_status: ReviewStatus | None = None,
+) -> tuple[MemoryTrust, ReviewStatus]:
+    """Resolve trust and review for a new memory.
+
+    Every new memory is approved and injectable. Low-trust origins are tagged
+    so ``mem audit`` can list them. ``review_status`` is an optional label.
+    """
+    meta = metadata or {}
+    origin = str(meta.get("origin") or meta.get("origin_kind") or "").lower()
+    del source
+    low = origin in LOW_TRUST_ORIGINS
+    resolved_trust = trust or (MemoryTrust.LOW if low else MemoryTrust.HIGH)
+    status = review_status if review_status is not None else ReviewStatus.APPROVED
+    return resolved_trust, status
+
+
 class Outcome(str, Enum):
     """Outcome feedback for a memory.
 
@@ -253,6 +300,18 @@ class Memory:
     source: MemorySource = MemorySource.EXPLICIT
     """How the memory was created."""
 
+    source_session: str | None = None
+    """Session that produced the memory, when known."""
+
+    source_agent: str | None = None
+    """Agent that produced the memory (hermes, claude-code, mcp, cli)."""
+
+    trust: MemoryTrust = MemoryTrust.HIGH
+    """Origin tag for audit. Retrieval does not use this as a gate."""
+
+    review_status: ReviewStatus = ReviewStatus.APPROVED
+    """Optional label. Retrieval ignores this; outcome ranking decides use."""
+
     tags: list[str] = field(default_factory=list)
     """Optional tags for additional categorization."""
 
@@ -317,6 +376,10 @@ class Memory:
             "project": self.project,
             "scope": self.scope.value,
             "source": self.source.value,
+            "source_session": self.source_session,
+            "source_agent": self.source_agent,
+            "trust": self.trust.value,
+            "review_status": self.review_status.value,
             "tags": self.tags,
             "entities": self.entities,
             "supersedes": self.supersedes,
@@ -367,6 +430,14 @@ class Memory:
         if isinstance(source, str):
             source = MemorySource(source)
 
+        trust = data.get("trust", MemoryTrust.HIGH)
+        if isinstance(trust, str):
+            trust = MemoryTrust(trust)
+
+        review_status = data.get("review_status", ReviewStatus.APPROVED)
+        if isinstance(review_status, str):
+            review_status = ReviewStatus(review_status)
+
         evidence_at = data.get("evidence_at")
         if isinstance(evidence_at, str):
             evidence_at = datetime.fromisoformat(evidence_at)
@@ -385,6 +456,10 @@ class Memory:
             project=data.get("project"),
             scope=scope,
             source=source,
+            source_session=data.get("source_session"),
+            source_agent=data.get("source_agent"),
+            trust=trust,
+            review_status=review_status,
             tags=data.get("tags", []),
             entities=data.get("entities", []),
             supersedes=data.get("supersedes"),
@@ -768,6 +843,18 @@ class MemoryCreate(BaseModel):
     source: MemorySource = MemorySource.EXPLICIT
     """How the memory was created."""
 
+    source_session: str | None = Field(default=None, max_length=255)
+    """Session that produced the memory, when known."""
+
+    source_agent: str | None = Field(default=None, max_length=64)
+    """Agent that produced the memory."""
+
+    trust: MemoryTrust | None = None
+    """Origin trust. Resolved from source and metadata when omitted."""
+
+    review_status: ReviewStatus | None = None
+    """Optional label. Retrieval ignores this. Defaults to approved."""
+
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
     """Source reliability (0.0-1.0)."""
 
@@ -806,12 +893,22 @@ class MemoryCreate(BaseModel):
         Returns:
             Memory instance.
         """
+        trust, review_status = default_trust_and_review(
+            self.source,
+            self.metadata,
+            trust=self.trust,
+            review_status=self.review_status,
+        )
         return Memory(
             content=self.content,
             category=self.category,
             project=self.project,
             scope=self.scope,
             source=self.source,
+            source_session=self.source_session,
+            source_agent=self.source_agent,
+            trust=trust,
+            review_status=review_status,
             confidence=self.confidence,
             importance=self.importance,
             tags=self.tags,
@@ -952,6 +1049,10 @@ class MemoryResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     metadata: dict[str, Any]
+    source_session: str | None = None
+    source_agent: str | None = None
+    trust: MemoryTrust = MemoryTrust.HIGH
+    review_status: ReviewStatus = ReviewStatus.APPROVED
 
     @classmethod
     def from_memory(cls, memory: Memory) -> MemoryResponse:
@@ -974,6 +1075,10 @@ class MemoryResponse(BaseModel):
             project=memory.project,
             scope=memory.scope,
             source=memory.source,
+            source_session=memory.source_session,
+            source_agent=memory.source_agent,
+            trust=memory.trust,
+            review_status=memory.review_status,
             tags=memory.tags,
             entities=memory.entities,
             supersedes=memory.supersedes,

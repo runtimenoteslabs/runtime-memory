@@ -248,8 +248,9 @@ class TestExtractionModelSetting:
         schema = {field["key"]: field for field in provider.get_config_schema()}
 
         assert schema["extraction_model"]["env_var"] == "RUNTIME_MEMORY_EXTRACTION_MODEL"
-        assert schema["extraction_model"]["default"] == "claude-sonnet-5"
+        assert schema["extraction_model"]["default"] == "gpt-4o-mini"
         assert schema["extraction_model"]["type"] == "text"
+        assert schema["extraction_provider"]["default"] == "openai"
 
 
 class TestEmbeddingBackend:
@@ -599,16 +600,41 @@ class TestWrites:
         finally:
             instance.shutdown()
 
-    def test_extraction_is_refused_without_the_package(self, tmp_path, monkeypatch):
-        """A missing dependency is said out loud, not discovered a session later."""
+    def test_extraction_is_refused_without_openai_credentials(
+        self, tmp_path, monkeypatch
+    ):
+        """Default extraction is OpenAI-compatible and needs a key."""
         monkeypatch.setenv("RUNTIME_MEMORY_DB", str(tmp_path / "m.db"))
         monkeypatch.setenv("RUNTIME_MEMORY_EMBEDDING", "mock")
         monkeypatch.setenv("RUNTIME_MEMORY_EXTRACT_ON_END", "true")
+        monkeypatch.delenv("RUNTIME_MEMORY_EXTRACTION_PROVIDER", raising=False)
+        for name in (
+            "OPENAI_API_KEY",
+            "OPENROUTER_API_KEY",
+            "RUNTIME_MEMORY_EXTRACTION_API_KEY",
+        ):
+            monkeypatch.delenv(name, raising=False)
+
+        instance = RuntimeMemoryProvider()
+        with patch("runtime_memory.hermes.provider.logger") as mock_logger:
+            instance.initialize("session-no-key", agent_context="primary")
+        try:
+            assert instance._extract_on_end is False
+            warnings = " ".join(str(call) for call in mock_logger.warning.call_args_list)
+            assert "OpenAI-compatible" in warnings
+        finally:
+            instance.shutdown()
+
+    def test_extraction_is_refused_without_the_anthropic_package(
+        self, tmp_path, monkeypatch
+    ):
+        """A missing Anthropic SDK is said out loud when that backend is selected."""
+        monkeypatch.setenv("RUNTIME_MEMORY_DB", str(tmp_path / "m.db"))
+        monkeypatch.setenv("RUNTIME_MEMORY_EMBEDDING", "mock")
+        monkeypatch.setenv("RUNTIME_MEMORY_EXTRACT_ON_END", "true")
+        monkeypatch.setenv("RUNTIME_MEMORY_EXTRACTION_PROVIDER", "anthropic")
         monkeypatch.setitem(sys.modules, "anthropic", None)
 
-        # Asserted on the logger rather than caplog: setup_logging turns off
-        # propagation for this package, so caplog is empty whenever another test
-        # has configured logging first.
         instance = RuntimeMemoryProvider()
         with patch("runtime_memory.hermes.provider.logger") as mock_logger:
             instance.initialize("session-no-package", agent_context="primary")
@@ -619,35 +645,12 @@ class TestWrites:
         finally:
             instance.shutdown()
 
-    def test_extraction_is_refused_without_credentials(self, tmp_path, monkeypatch):
-        """The wizard offers this option whether or not a key was ever entered.
-
-        Exercises the real check: the SDK constructs a client happily with no
-        credentials at all and only fails at request time, so "did it construct"
-        is not a usable test.
-        """
-        monkeypatch.setenv("RUNTIME_MEMORY_DB", str(tmp_path / "m.db"))
-        monkeypatch.setenv("RUNTIME_MEMORY_EMBEDDING", "mock")
-        monkeypatch.setenv("RUNTIME_MEMORY_EXTRACT_ON_END", "true")
-        for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_FEDERATION_RULE_ID"):
-            monkeypatch.delenv(name, raising=False)
-        monkeypatch.setattr(Path, "home", lambda: tmp_path)
-
-        instance = RuntimeMemoryProvider()
-        with patch("runtime_memory.hermes.provider.logger") as mock_logger:
-            instance.initialize("session-no-key", agent_context="primary")
-        try:
-            assert instance._extract_on_end is False
-            warnings = " ".join(str(call) for call in mock_logger.warning.call_args_list)
-            assert "no Anthropic credentials" in warnings
-        finally:
-            instance.shutdown()
-
     def test_a_key_in_the_environment_is_enough(self, tmp_path, monkeypatch):
         monkeypatch.setenv("RUNTIME_MEMORY_DB", str(tmp_path / "m.db"))
         monkeypatch.setenv("RUNTIME_MEMORY_EMBEDDING", "mock")
         monkeypatch.setenv("RUNTIME_MEMORY_EXTRACT_ON_END", "true")
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key")
+        monkeypatch.delenv("RUNTIME_MEMORY_EXTRACTION_PROVIDER", raising=False)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-not-a-real-key")
 
         instance = RuntimeMemoryProvider()
         instance.initialize("session-key", agent_context="primary")
@@ -681,7 +684,8 @@ class TestWrites:
         monkeypatch.setenv(TRACE_ENV_VAR, str(trace_path))
         # The startup check refuses extraction without a credential, and the
         # extractor itself is mocked, so nothing reaches the network.
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-real-key")
+        monkeypatch.delenv("RUNTIME_MEMORY_EXTRACTION_PROVIDER", raising=False)
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-not-a-real-key")
 
         extracted = MagicMock()
         extracted.success = True

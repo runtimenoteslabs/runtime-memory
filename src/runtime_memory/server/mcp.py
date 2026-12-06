@@ -32,6 +32,7 @@ from runtime_memory.core.models import (
     MemoryScope,
     MemorySource,
     Outcome,
+    ReviewStatus,
 )
 from runtime_memory.core.paths import default_db_path
 
@@ -389,6 +390,72 @@ TOOL_SCHEMAS: list[MCPToolSchema] = [
             },
         },
     ),
+    MCPToolSchema(
+        name="list_pending_reviews",
+        description=(
+            "List memories labeled pending. Labels do not affect retrieval; "
+            "new memories are injectable immediately. Prefer audit_memories."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "description": "Filter by project",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum results",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "default": 50,
+                },
+            },
+        },
+    ),
+    MCPToolSchema(
+        name="review_memory",
+        description="Set an optional review label. Retrieval ignores the label.",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "memory_id": {
+                    "type": "string",
+                    "description": "Memory ID to review",
+                },
+                "decision": {
+                    "type": "string",
+                    "description": "approve or reject",
+                    "enum": ["approve", "reject"],
+                },
+            },
+            "required": ["memory_id", "decision"],
+        },
+    ),
+    MCPToolSchema(
+        name="audit_memories",
+        description=(
+            "Periodic look at the store. Lists memories that failed more than "
+            "they worked, came from a low-trust origin, were left out by the "
+            "failure gate, or were recalled with no outcome. Does not change retrieval."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "project": {
+                    "type": "string",
+                    "description": "Filter by project",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "Maximum findings",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "default": 50,
+                },
+            },
+        },
+    ),
     # Beads Integration Tools
     MCPToolSchema(
         name="beads_sync",
@@ -713,6 +780,9 @@ class MCPServer:
             "delete_memory": self._handle_delete_memory,
             "list_memories": self._handle_list_memories,
             "get_stats": self._handle_get_stats,
+            "list_pending_reviews": self._handle_list_pending_reviews,
+            "review_memory": self._handle_review_memory,
+            "audit_memories": self._handle_audit_memories,
             # Beads integration
             "beads_sync": self._handle_beads_sync,
             "beads_context": self._handle_beads_context,
@@ -1113,6 +1183,69 @@ class MCPServer:
         stats = await engine.stats(project=project)
 
         return stats
+
+    async def _handle_list_pending_reviews(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Handle list_pending_reviews tool."""
+        engine = await self._ensure_engine()
+        project = validate_string(args.get("project"), "project", required=False)
+        limit = validate_integer(args.get("limit"), "limit", 1, 200, default=50)
+        memories = await engine.list(
+            project=project,
+            review_status=ReviewStatus.PENDING,
+            limit=limit,
+        )
+        return {
+            "count": len(memories),
+            "memories": [
+                {
+                    "id": m.id,
+                    "content": m.content,
+                    "category": m.category.value,
+                    "source": m.source.value,
+                    "trust": m.trust.value,
+                    "source_agent": m.source_agent,
+                    "source_session": m.source_session,
+                }
+                for m in memories
+            ],
+        }
+
+    async def _handle_review_memory(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Handle review_memory tool."""
+        engine = await self._ensure_engine()
+        memory_id = validate_string(args.get("memory_id"), "memory_id", min_length=1)
+        decision = validate_string(args.get("decision"), "decision", min_length=1)
+        if decision not in {"approve", "reject"}:
+            raise ValueError("decision must be approve or reject")
+        status = ReviewStatus.APPROVED if decision == "approve" else ReviewStatus.REJECTED
+        memory = await engine.set_review_status(memory_id, status)
+        return {
+            "id": memory.id,
+            "review_status": memory.review_status.value,
+            "trust": memory.trust.value,
+        }
+
+    async def _handle_audit_memories(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Handle audit_memories tool."""
+        engine = await self._ensure_engine()
+        project = validate_string(args.get("project"), "project", required=False)
+        limit = validate_integer(args.get("limit"), "limit", 1, 200, default=50)
+        items = await engine.audit(project=project, limit=limit)
+        return {
+            "count": len(items),
+            "findings": [
+                {
+                    "id": item.memory.id,
+                    "content": item.memory.content,
+                    "reasons": item.reasons,
+                    "trust": item.memory.trust.value,
+                    "source": item.memory.source.value,
+                    "worked": item.memory.worked,
+                    "failed": item.memory.failed,
+                }
+                for item in items
+            ],
+        }
 
     # -------------------------------------------------------------------------
     # Beads Integration Handlers

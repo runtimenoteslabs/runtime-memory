@@ -27,6 +27,12 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from runtime_memory.core.logging import get_logger
 from runtime_memory.core.models import Memory, MemoryCategory, MemorySource, RelationType
+from runtime_memory.extraction.providers import (
+    EXTRACTION_PROVIDER_ENV,
+    ExtractionProvider,
+    build_provider,
+    default_extraction_provider_name,
+)
 
 if TYPE_CHECKING:
     from runtime_memory.core.engine import MemoryEngine
@@ -385,16 +391,15 @@ class ExtractionResult:
         return len(self.memories)
 
 
-DEFAULT_EXTRACTION_MODEL = "claude-sonnet-5"
+DEFAULT_EXTRACTION_MODEL = "gpt-4o-mini"
 EXTRACTION_MODEL_ENV = "RUNTIME_MEMORY_EXTRACTION_MODEL"
 
 
 def default_extraction_model() -> str:
-    """The extraction model: ``RUNTIME_MEMORY_EXTRACTION_MODEL``, or Sonnet 5.
+    """The extraction model: ``RUNTIME_MEMORY_EXTRACTION_MODEL``, or ``gpt-4o-mini``.
 
-    Read when a config is created, so one setting reaches every integration
-    that builds an extractor without a config of its own: the Hermes provider,
-    the Claude Code daemon and the CLI.
+    Default execution is OpenAI-compatible. Anthropic is opt-in via
+    ``RUNTIME_MEMORY_EXTRACTION_PROVIDER=anthropic`` and a Claude model id.
     """
     return os.environ.get(EXTRACTION_MODEL_ENV, "").strip() or DEFAULT_EXTRACTION_MODEL
 
@@ -407,14 +412,15 @@ class ExtractionConfig:
     model: str = field(default_factory=default_extraction_model)
     """Model to use for extraction, from ``RUNTIME_MEMORY_EXTRACTION_MODEL``.
 
-    Extraction is a bulk structured-output task, so it runs on a cheaper model
-    than a reasoning workload would. Claude 4.x ids still resolve today but are
-    a generation behind and will eventually retire. Replaying the 27 sessions
-    of the Tier 3 Hermes evaluation, ``claude-haiku-5-5`` cost $0.10 against
-    $1.66 on ``claude-sonnet-5``, and every store it wrote kept the note that
-    saved the agent the most calls. Sonnet 5 stays the default until a live run
-    confirms Haiku's notes work as well.
+    Default is ``gpt-4o-mini`` on an OpenAI-compatible endpoint. Set
+    ``RUNTIME_MEMORY_EXTRACTION_PROVIDER=anthropic`` to use the Anthropic SDK.
     """
+
+    provider: str = field(default_factory=default_extraction_provider_name)
+    """``anthropic`` or ``openai``. From ``RUNTIME_MEMORY_EXTRACTION_PROVIDER``."""
+
+    base_url: str | None = None
+    """Chat Completions base URL when ``provider`` is OpenAI-compatible."""
 
     max_tokens: int = 16000
     """Maximum tokens in the response, thinking included.
@@ -608,6 +614,7 @@ class MemoryExtractor:
         self.config = config or ExtractionConfig()
         self._api_key = api_key
         self._client: Any = None
+        self._provider: ExtractionProvider | None = None
         self._rate_limiter = RateLimiter(
             self.config.rate_limit_rpm,
             self.config.rate_limit_tpm,
@@ -615,20 +622,37 @@ class MemoryExtractor:
         # Reset by each extraction, added to by every model call it makes.
         self._usage = ModelUsage(model=self.config.model)
 
+    def _get_provider(self) -> ExtractionProvider:
+        """Get or create the configured extraction provider.
+
+        Tests inject ``_client`` as an Anthropic-shaped mock. That still wins
+        over building a real provider, so existing extractor tests keep working.
+        """
+        if self._provider is None:
+            if self._client is not None:
+                from runtime_memory.extraction.providers import AnthropicProvider
+
+                self._provider = AnthropicProvider(client=self._client)
+            else:
+                self._provider = build_provider(
+                    name=self.config.provider,
+                    model=self.config.model,
+                    api_key=self._api_key,
+                    base_url=self.config.base_url,
+                )
+        return self._provider
+
     def _get_client(self) -> Any:
-        """Get or create the Anthropic client."""
-        if self._client is None:
-            try:
-                import anthropic
-            except ImportError as e:
-                raise ImportError(
-                    "anthropic package required for extraction. "
-                    "Install with: pip install 'runtime-memory[phase1]'"
-                ) from e
-
-            self._client = anthropic.AsyncAnthropic(api_key=self._api_key)
-
-        return self._client
+        """Anthropic SDK client, when the Anthropic provider is in use."""
+        provider = self._get_provider()
+        client = getattr(provider, "client", None)
+        if client is None:
+            raise TypeError(
+                "current extraction provider is not Anthropic; "
+                f"set {EXTRACTION_PROVIDER_ENV}=anthropic or use an OpenAI-compatible provider"
+            )
+        self._client = client
+        return client
 
     # =========================================================================
     # Security: PII and Injection Detection
@@ -826,29 +850,26 @@ class MemoryExtractor:
         """
         await self._rate_limiter.acquire(estimated_tokens)
 
-        client = self._get_client()
-        # No temperature: the parameter was removed on Claude 4.6 and later and
-        # sending it returns a 400.
-        response = await client.messages.create(
+        provider = self._get_provider()
+        temperature = self.config.temperature if provider.supports_temperature else None
+        response = await provider.complete(
             model=self.config.model,
-            max_tokens=self.config.max_tokens,
             system=system_prompt,
-            messages=[{"role": "user", "content": user_prompt}],
+            user=user_prompt,
+            max_tokens=self.config.max_tokens,
+            temperature=temperature,
         )
-        usage = getattr(response, "usage", None)
         self._usage.calls += 1
-        self._usage.input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
-        self._usage.output_tokens += int(getattr(usage, "output_tokens", 0) or 0)
+        self._usage.input_tokens += response.input_tokens
+        self._usage.output_tokens += response.output_tokens
 
-        if response.stop_reason == "refusal":
+        if response.refused:
             raise ValueError("The model declined the request")
-        if response.stop_reason == "max_tokens":
+        if response.truncated:
             logger.warning(
                 f"Response hit max_tokens ({self.config.max_tokens}); its JSON may be cut off"
             )
-        # Claude 5 models think by default, so the answer is not always the first
-        # block: reading content[0] failed whenever a thinking block came first.
-        return "".join(block.text for block in response.content if block.type == "text")
+        return response.text
 
     def _parse_extraction_response(self, response: str) -> tuple[list[ExtractedMemory], str]:
         """Parse LLM extraction response.
@@ -1358,6 +1379,9 @@ class MemoryExtractor:
         engine: MemoryEngine,
         project: str | None = None,
         recalled: list[Memory] | None = None,
+        source_session: str | None = None,
+        source_agent: str | None = None,
+        origin: str | None = None,
     ) -> ExtractionResult:
         """Extract memories and store them in the engine.
 
@@ -1368,6 +1392,10 @@ class MemoryExtractor:
             recalled: Memories the agent was shown during the conversation. The
                 result's ``acted_on`` names the ones the call judged it followed;
                 recording an outcome for them is left to the caller.
+            source_session: Session id to record as provenance.
+            source_agent: Agent name to record as provenance.
+            origin: Stored in metadata. ``repo``, ``tool``, ``file`` or
+                ``ingest`` mark the memory as lower trust and hold it for review.
 
         Returns:
             ExtractionResult with stored memories.
@@ -1415,6 +1443,12 @@ class MemoryExtractor:
                 None,
             )
 
+            metadata: dict[str, Any] = {}
+            if memory.rationale:
+                metadata["rationale"] = memory.rationale
+            if origin:
+                metadata["origin"] = origin
+
             # Store the memory
             stored = await engine.add(
                 content=memory.content,
@@ -1426,7 +1460,9 @@ class MemoryExtractor:
                 entities=memory.entities,
                 tags=memory.tags,
                 supersedes=supersedes_id,
-                metadata={"rationale": memory.rationale} if memory.rationale else {},
+                metadata=metadata,
+                source_session=source_session,
+                source_agent=source_agent,
             )
 
             # Keep what the classifier found. Before, everything but a supersede

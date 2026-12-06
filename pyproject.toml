@@ -41,20 +41,21 @@ embedding = [
     "sentence-transformers>=2.2.0",
 ]
 
-# Extraction - LLM-based memory extraction
+# Extraction - Anthropic SDK. OpenAI-compatible extraction uses httpx from the
+# base install and does not need this extra.
 extraction = [
     "anthropic>=0.18.0",
 ]
 
-# Server - REST API and MCP server
+# REST API and web UI. MCP is in the base install (JSON-RPC over stdio, no extra
+# package). The unused `mcp` PyPI dependency was removed.
 server = [
     "fastapi>=0.109.0",
     "uvicorn>=0.27.0",
-    "mcp>=1.0.0",
     "rich>=13.0.0",
 ]
 
-# Full installation - everything
+# Full installation - everything that needs extra packages
 all = [
     "runtime-memory[embedding,extraction,server]",
 ]
@@ -83,7 +84,7 @@ rmem = "runtime_memory.cli.main:cli"
 
 # Hermes Agent discovers memory providers through this group, so installing this
 # package into a Hermes environment is enough to make it selectable with
-# `hermes config set memory.provider memorylayer`. The value must resolve to a
+# `hermes config set memory.provider runtimememory`. The value must resolve to a
 # package: Hermes reads a provider's directory without importing it, and a bare
 # module has nowhere for the sibling plugin.yaml to live.
 [project.entry-points."hermes_agent.memory_providers"]
@@ -106,6 +107,7 @@ packages = ["src/runtime_memory"]
 include = [
     "/src",
     "/tests",
+    "/docs",
 ]
 
 [tool.pytest.ini_options]

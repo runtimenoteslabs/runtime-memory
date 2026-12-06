@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: pip install -e ".[dev,extraction,server]"
+      - name: Tests
+        run: pytest tests/ -q --tb=short
+        env:
+          # No secrets. Extraction tests that need a live key skip; those that
+          # only need the SDK installed run against mocks.
+          ANTHROPIC_API_KEY: ""
+
+  # ruff currently reports hundreds of existing findings; mypy does not yet
+  # type-check cleanly against this tree. Keep them visible without failing
+  # the required job. Make either required once it is green on main.
+  lint:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Ruff
+        run: ruff check src tests
+      - name: Mypy
+        run: mypy src

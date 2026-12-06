@@ -11,6 +11,58 @@ All notable changes to Runtime Memory will be documented in this file.
   clones of the old URL are unchanged. The PyPI package remains
   `runtime-memory`; `pip install memory-layer` still installs an unrelated
   stub.
+- **Docs match 4.0 and the GitHub name.** README MCP examples use the
+  `runtime-memory` server key from `.mcp.json`. The plugin Python pin is
+  `>=3.11`, matching `pyproject.toml`. The 3.x 12-week results table is no
+  longer presented as current. Acknowledgments no longer say no other system
+  learns from outcomes.
+- **REST API and web UI are the `server` extra.** `mem serve --mcp` is in the
+  base install and no longer imports FastAPI. The unused `mcp` PyPI dependency
+  was dropped. Task adapters stay in the wheel (no extra pip packages).
+- **Default extraction is OpenAI-compatible.** The model default is
+  `gpt-4o-mini` on Chat Completions (`RUNTIME_MEMORY_EXTRACTION_PROVIDER=openai`).
+  Anthropic is opt-in: set `RUNTIME_MEMORY_EXTRACTION_PROVIDER=anthropic` and a
+  Claude model id. The Anthropic extra is only required for that backend.
+- **New memories are injectable immediately.** Stored notes are ranked by
+  outcome and usable right away. `review_status` is an optional label;
+  retrieval ignores it. Archive a memory to take it out of the store.
+
+### Added
+
+- **GitHub Actions CI** runs pytest on Python 3.11 and 3.12 with the
+  `dev`, `extraction` and `server` extras. No secrets. Ruff and mypy run in a
+  separate job that does not fail the build: both still report existing
+  findings.
+- **OpenAI-compatible extraction** via `httpx`
+  (`RUNTIME_MEMORY_EXTRACTION_PROVIDER=openai`, optional
+  `RUNTIME_MEMORY_EXTRACTION_BASE_URL`).
+- **Provenance fields** `source_session`, `source_agent`, `trust`, and
+  `review_status` (schema 4). Low-trust origins (`repo`, `tool`, `file`,
+  `ingest`) are tagged so `mem audit` can list them. They are not held out of
+  retrieval.
+- **`mem audit`** lists memories that failed more than they worked, came from
+  a low-trust origin, were left out by the failure gate, or were recalled with
+  no outcome. MCP tool `audit_memories`; slash command `/audit`.
+- **`mem review`** remains as an optional labeling tool. It is not a usage
+  gate. MCP tools `list_pending_reviews` and `review_memory`; slash command
+  `/review`.
+- **`mem stats` shows extraction model, provider, and estimated USD** from
+  Hermes trace token counts using published price tables
+  (`claude-sonnet-5`, `claude-haiku-5-5`). Unknown models show tokens only.
+
+### Fixed
+
+- **Four tests that failed without optional extras.**
+  `get_embedding_provider("local")` is asserted as `LocalEmbeddingProvider` or
+  `NullEmbeddingProvider` depending on whether `sentence-transformers` is
+  installed. Hermes extraction tests that need the Anthropic SDK skip when it
+  is absent; the no-credentials refusal accepts either a missing key or a
+  missing package.
+
+### Removed
+
+- Empty `tests/functional`, `tests/performance` and `tests/security` packages
+  (each held only `__init__.py`).
 
 ## [4.0.1] - 2026-10-11
 

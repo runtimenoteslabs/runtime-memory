@@ -26,7 +26,14 @@ import click
 
 from runtime_memory import __version__
 from runtime_memory.core.logging import get_logger, setup_logging
-from runtime_memory.core.models import Memory, MemoryCategory, MemoryScope, MemorySource, Outcome
+from runtime_memory.core.models import (
+    Memory,
+    MemoryCategory,
+    MemoryScope,
+    MemorySource,
+    ReviewStatus,
+    Outcome,
+)
 from runtime_memory.core.paths import default_db_path, store_dir
 
 if TYPE_CHECKING:
@@ -63,7 +70,7 @@ def get_engine():
     config = EngineConfig(db_path=db_path)
     engine = MemoryEngine(config=config)
     # Initialize the engine synchronously
-    asyncio.get_event_loop().run_until_complete(engine.initialize())
+    run_async(engine.initialize())
     # Close it when the command ends. Each pooled connection runs a non-daemon
     # aiosqlite thread, and the interpreter waits for those before exiting, so
     # an engine left open made a command print its result and then never exit.
@@ -73,9 +80,26 @@ def get_engine():
     return engine
 
 
+def _cli_loop() -> asyncio.AbstractEventLoop:
+    """Event loop for sync CLI commands.
+
+    pytest-asyncio (and Python 3.12 after a closed loop) can leave the main
+    thread with no loop. Reuse an open loop so initialize, the command, and
+    close share aiosqlite connections.
+    """
+    try:
+        loop = asyncio.get_event_loop()
+        if loop.is_closed():
+            raise RuntimeError("loop is closed")
+    except RuntimeError:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+    return loop
+
+
 def run_async(coro):
     """Run an async coroutine."""
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return _cli_loop().run_until_complete(coro)
 
 
 def format_error(error: Exception, verbose: bool = False) -> str:
@@ -491,8 +515,16 @@ def list_memories(
                 elif m.outcome_score < -0.2:
                     score_indicator = " [-]"
                 project_tag = f"[{m.project}]" if m.project else "[global]"
+                review_tag = (
+                    ""
+                    if m.review_status is ReviewStatus.APPROVED
+                    else f" [{m.review_status.value}]"
+                )
                 content = m.content if full else f"{m.content[:50]}..."
-                click.echo(f"[{m.id[:8]}] [{m.category.value}] {project_tag} {content}{score_indicator}")
+                click.echo(
+                    f"[{m.id[:8]}] [{m.category.value}] {project_tag}{review_tag} "
+                    f"{content}{score_indicator}"
+                )
     except Exception as e:
         logger.error(f"Failed to list memories: {e}")
         raise click.ClickException(format_error(e, ctx.obj.get("verbose", 0) > 0))
@@ -858,12 +890,28 @@ def show_stats(ctx: click.Context, project: Optional[str]) -> None:
 
         if ctx.obj.get("json_output"):
             from dataclasses import asdict
-            click.echo(json.dumps({
+
+            from runtime_memory.extraction.cost import usage_with_cost
+            from runtime_memory.extraction.extractor import (
+                DEFAULT_EXTRACTION_MODEL,
+                EXTRACTION_MODEL_ENV,
+            )
+            from runtime_memory.extraction.providers import EXTRACTION_PROVIDER_ENV
+
+            payload = {
                 **asdict(stats),
                 "search_mode": engine.search_mode,
                 "outcome_evidence": evidence,
+                "extraction": {
+                    "model": os.environ.get(EXTRACTION_MODEL_ENV, "").strip()
+                    or DEFAULT_EXTRACTION_MODEL,
+                    "provider": os.environ.get(EXTRACTION_PROVIDER_ENV, "").strip() or "openai",
+                },
                 "trace": {"path": str(trace_path), **trace} if trace else None,
-            }, indent=2, default=str))
+            }
+            if trace:
+                payload["trace"]["extraction_usage"] = usage_with_cost(trace["extraction_usage"])
+            click.echo(json.dumps(payload, indent=2, default=str))
         else:
             click.echo("Runtime Memory Statistics")
             click.echo("=" * 40)
@@ -899,11 +947,35 @@ def show_stats(ctx: click.Context, project: Optional[str]) -> None:
                         f"  Outcomes from {origin}: {counts['events']} events, "
                         f"{counts['memories']} memories"
                     )
-                for model, used in trace["extraction_usage"].items():
+                from runtime_memory.extraction.cost import usage_with_cost
+
+                priced = usage_with_cost(trace["extraction_usage"])
+                for model, used in priced.items():
+                    cost = used.get("estimated_usd")
+                    cost_text = (
+                        f", ~${cost:.4f} (rates from {used['price_source']})"
+                        if cost is not None
+                        else ", cost unknown for this model"
+                    )
                     click.echo(
                         f"  Extraction with {model}: {used['calls']} calls, "
                         f"{used['input_tokens']} input and {used['output_tokens']} output tokens"
+                        f"{cost_text}"
                     )
+            from runtime_memory.extraction.extractor import (
+                DEFAULT_EXTRACTION_MODEL,
+                EXTRACTION_MODEL_ENV,
+            )
+            from runtime_memory.extraction.providers import EXTRACTION_PROVIDER_ENV
+
+            model = os.environ.get(EXTRACTION_MODEL_ENV, "").strip() or DEFAULT_EXTRACTION_MODEL
+            provider = os.environ.get(EXTRACTION_PROVIDER_ENV, "").strip() or "openai"
+            click.echo()
+            click.echo(f"Extraction model: {model} (provider={provider})")
+            click.echo(
+                "Default extraction is gpt-4o-mini on an OpenAI-compatible endpoint. "
+                "Set RUNTIME_MEMORY_EXTRACTION_PROVIDER=anthropic to use Anthropic."
+            )
     except Exception as e:
         logger.error(f"Failed to get stats: {e}")
         raise click.ClickException(format_error(e, ctx.obj.get("verbose", 0) > 0))
@@ -925,6 +997,111 @@ def _outcome_evidence(engine: Any, project: str | None) -> dict[str, Any]:
         "failed": sum(m.failed for m in memories),
         "gated": gated,
     }
+
+
+@cli.command("review")
+@click.argument("action", required=False, default="list")
+@click.argument("memory_ids", nargs=-1)
+@click.option("-p", "--project", default=None, help="Filter pending list by project")
+@click.pass_context
+def review_memories(
+    ctx: click.Context,
+    action: str,
+    memory_ids: tuple[str, ...],
+    project: Optional[str],
+) -> None:
+    """Optional labels. Retrieval ignores review status.
+
+    New memories are injectable immediately. Use ``mem audit`` for a periodic
+    look at the store.
+
+    Examples:
+        mem review
+        mem review approve <id>
+        mem review reject <id>
+    """
+    engine = get_engine()
+    verb = (action or "list").lower()
+    try:
+        if verb in {"list", "ls", ""}:
+            pending = run_async(
+                engine.list(project=project, review_status=ReviewStatus.PENDING, limit=200)
+            )
+            if ctx.obj.get("json_output"):
+                click.echo(json.dumps([m.to_dict() for m in pending], indent=2, default=str))
+                return
+            if not pending:
+                click.echo("No memories waiting for review.")
+                return
+            click.echo(f"{len(pending)} pending:")
+            for memory in pending:
+                origin = (memory.metadata or {}).get("origin") or memory.source.value
+                click.echo(
+                    f"  [{memory.id[:8]}] {memory.trust.value}/{origin} "
+                    f"{memory.content[:80]}{'...' if len(memory.content) > 80 else ''}"
+                )
+            return
+        if verb not in {"approve", "reject"}:
+            raise click.ClickException("Action must be list, approve, or reject")
+        if not memory_ids:
+            raise click.ClickException(f"mem review {verb} needs at least one memory id")
+        status = ReviewStatus.APPROVED if verb == "approve" else ReviewStatus.REJECTED
+        updated = []
+        for memory_id in memory_ids:
+            updated.append(run_async(engine.set_review_status(memory_id, status)))
+        if ctx.obj.get("json_output"):
+            click.echo(json.dumps([m.to_dict() for m in updated], indent=2, default=str))
+            return
+        for memory in updated:
+            click.echo(f"{verb}d [{memory.id[:8]}]")
+    except Exception as e:
+        logger.error(f"Failed to review: {e}")
+        raise click.ClickException(format_error(e, ctx.obj.get("verbose", 0) > 0))
+
+
+@cli.command("audit")
+@click.option("-p", "--project", default=None, help="Filter by project")
+@click.option("-l", "--limit", default=50, help="Maximum findings")
+@click.pass_context
+def audit_memories(ctx: click.Context, project: Optional[str], limit: int) -> None:
+    """Periodic look at the store. Does not change retrieval.
+
+    Lists memories that failed more than they worked, came from a low-trust
+    origin, were left out by the failure gate, or were recalled with no outcome.
+
+    Example:
+        mem audit
+    """
+    engine = get_engine()
+    try:
+        items = run_async(engine.audit(project=project, limit=limit))
+        if ctx.obj.get("json_output"):
+            click.echo(
+                json.dumps(
+                    [
+                        {"id": item.memory.id, "reasons": item.reasons, **item.memory.to_dict()}
+                        for item in items
+                    ],
+                    indent=2,
+                    default=str,
+                )
+            )
+            return
+        if not items:
+            click.echo("Audit found nothing to look at.")
+            return
+        click.echo(f"{len(items)} to look at:")
+        for item in items:
+            memory = item.memory
+            origin = (memory.metadata or {}).get("origin") or memory.source.value
+            click.echo(
+                f"  [{memory.id[:8]}] {','.join(item.reasons)} "
+                f"{origin} {memory.content[:70]}"
+                f"{'...' if len(memory.content) > 70 else ''}"
+            )
+    except Exception as e:
+        logger.error(f"Failed to audit: {e}")
+        raise click.ClickException(format_error(e, ctx.obj.get("verbose", 0) > 0))
 
 
 def _trace_path() -> Path | None:
@@ -1015,6 +1192,17 @@ def check_health(ctx: click.Context, fix: bool) -> None:
     click.echo("Configuration:")
     click.echo(f"  RUNTIME_MEMORY_DB: {os.environ.get('RUNTIME_MEMORY_DB', '(default)')}")
     click.echo(f"  ANTHROPIC_API_KEY: {'set' if os.environ.get('ANTHROPIC_API_KEY') else 'not set'}")
+    click.echo(
+        f"  OPENAI_API_KEY: {'set' if os.environ.get('OPENAI_API_KEY') else 'not set'}"
+    )
+    click.echo(
+        "  RUNTIME_MEMORY_EXTRACTION_MODEL: "
+        f"{os.environ.get('RUNTIME_MEMORY_EXTRACTION_MODEL', '(default gpt-4o-mini)')}"
+    )
+    click.echo(
+        "  RUNTIME_MEMORY_EXTRACTION_PROVIDER: "
+        f"{os.environ.get('RUNTIME_MEMORY_EXTRACTION_PROVIDER', '(default openai)')}"
+    )
 
     # Summary
     click.echo()
@@ -1063,11 +1251,17 @@ def serve(
 
     if serve_mcp:
         click.echo("Starting MCP server on stdio...", err=True)
-        from runtime_memory.server import run_mcp_server
+        from runtime_memory.server.mcp import run_mcp_server
         asyncio.run(run_mcp_server())
     elif serve_rest:
         click.echo(f"Starting REST server on {host}:{port}...", err=True)
-        from runtime_memory.server import APIConfig, run_server
+        try:
+            from runtime_memory.server.api import APIConfig, run_server
+        except ImportError as exc:
+            raise click.ClickException(
+                "REST API and web UI need the server extra: "
+                "pip install 'runtime-memory[server]'"
+            ) from exc
 
         # Get API key from environment (optional)
         api_key = os.environ.get("RUNTIME_MEMORY_API_KEY")
@@ -1197,6 +1391,9 @@ PLUGIN_JSON = """{
   "version": "__VERSION__",
   "author": "runtimenoteslabs",
   "license": "MIT",
+  "dependencies": {
+    "python": ">=3.11"
+  },
   "capabilities": {
     "hooks": true,
     "commands": true,
@@ -1349,6 +1546,46 @@ mem context --format markdown
 ```
 """
 
+REVIEW_CMD = """---
+description: Optional review labels (does not gate retrieval)
+allowed-tools: Bash
+---
+
+Optional labels for memories. Retrieval ignores review status; new memories
+are usable immediately. Prefer `/audit` for a periodic look at the store.
+
+## Usage
+
+`/review` - list labeled-pending memories
+`/review approve <id>` - set the approved label
+`/review reject <id>` - set the rejected label (archive to remove)
+
+## Action
+
+```bash
+mem review $ARGUMENTS
+```
+"""
+
+AUDIT_CMD = """---
+description: Periodic look at stored memories
+allowed-tools: Bash
+---
+
+List memories worth a look: failure-gated, more failures than successes,
+low-trust origin, or recalled with no outcome. Does not change retrieval.
+
+## Usage
+
+`/audit`
+
+## Action
+
+```bash
+mem audit $ARGUMENTS
+```
+"""
+
 MEMORY_RETRIEVAL_SKILL = """---
 description: Automatically retrieve relevant memories when user asks about past decisions
 allowed-tools: Bash, Read
@@ -1474,6 +1711,8 @@ def install_plugin(ctx: click.Context, force: bool) -> None:
         (commands_dir / "memories.md", MEMORIES_CMD),
         (commands_dir / "forget.md", FORGET_CMD),
         (commands_dir / "memory-context.md", MEMORY_CONTEXT_CMD),
+        (commands_dir / "review.md", REVIEW_CMD),
+        (commands_dir / "audit.md", AUDIT_CMD),
         (skills_dir / "memory-retrieval" / "SKILL.md", MEMORY_RETRIEVAL_SKILL),
         (skills_dir / "outcome-feedback" / "SKILL.md", OUTCOME_FEEDBACK_SKILL),
         (skills_dir / "coding-patterns" / "SKILL.md", CODING_PATTERNS_SKILL),

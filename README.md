@@ -2,7 +2,16 @@
 
 Persistent memory for AI coding agents with outcome-based learning.
 
-> **New to Runtime Memory?** See the [User Guide](https://github.com/runtimenoteslabs/runtime-memory/blob/main/USER_GUIDE.md) for an introduction to using Runtime Memory with Claude Code.
+Runtime Memory is an outcome-aware store that sits beside whatever memory an
+agent already has (Claude Code auto memory, Codex memories, Hermes `MEMORY.md`,
+and similar). Among memories relevant to a query, those with a better record
+rank higher. A memory that keeps failing is left out of retrieval. The same
+SQLite store is available to Hermes, Claude Code, and any MCP client. Extraction
+defaults to an OpenAI-compatible endpoint (`gpt-4o-mini`). A new memory is stored,
+ranked by outcome, and usable right away. Ranking in 4.0 comes from
+pre-registered evaluation runs, written up in [CHANGELOG.md](CHANGELOG.md).
+
+> **New to Runtime Memory?** See the [User Guide](https://github.com/runtimenoteslabs/runtime-memory/blob/main/USER_GUIDE.md) for CLI, Claude Code, and MCP setup.
 
 ## What it does
 
@@ -19,9 +28,11 @@ The base package stores and searches memories by keyword. Each extra adds a part
 | Extra | Adds | Without it |
 |-------|------|------------|
 | `embedding` | Semantic search, with `sentence-transformers` | Search is keyword-only |
-| `extraction` | Extracting memories from sessions with Claude | No extraction |
-| `server` | The MCP server, the REST API and the web UI | `mem serve` is unavailable |
-| `all` | All three | |
+| `extraction` | Anthropic SDK for Claude extraction | OpenAI-compatible extraction still works via `httpx`; Anthropic extraction is unavailable |
+| `server` | REST API and web UI (`fastapi`, `uvicorn`) | `mem serve --rest` is unavailable. `mem serve --mcp` is in the base install |
+| `all` | Embedding, Anthropic extraction, REST/UI | |
+
+MCP is in the base package. Task adapters (Beads, Claude Code todos) ship in the wheel because they add no extra pip dependencies; they stay lazy-imported from the CLI.
 
 `mem stats` shows which search mode is in use. With `embedding`, the first search
 downloads an embedding model of about 100 MB and caches it.
@@ -36,14 +47,15 @@ For development:
 
 ```bash
 git clone https://github.com/runtimenoteslabs/runtime-memory.git
-cd memory-layer
+cd runtime-memory
 pip install -e ".[dev]"
 ```
 
-The distribution is `runtime-memory` and the import is `runtime_memory`. The
-repository is still named memory-layer, which is where the project started; the
-package was renamed in 3.0. An unrelated package holds `memory-layer` on PyPI,
-so `pip install memory-layer` fetches that one instead of this project.
+The product is **Runtime Memory**. Install with `pip install runtime-memory`;
+the import is `runtime_memory`. The GitHub repository is
+`runtimenoteslabs/runtime-memory` (the previous name `memory-layer` redirects).
+An unrelated stub holds `memory-layer` on PyPI, so `pip install memory-layer`
+fetches that package instead of this project.
 
 ## Quick start
 
@@ -97,6 +109,13 @@ mem stats
 # Record outcome
 mem outcome <memory-id> worked
 
+# Periodic look at the store (does not change retrieval)
+mem audit
+
+# Optional labels (retrieval ignores them)
+mem review
+mem review approve <memory-id>
+
 # Get context
 mem context
 
@@ -136,7 +155,7 @@ Configure in your MCP client:
 
 ```json
 {
-  "memory-layer": {
+  "runtime-memory": {
     "command": "mem",
     "args": ["serve", "--mcp"]
   }
@@ -151,7 +170,7 @@ All agents share the same memory store. Memories created in Claude Code appear i
 ```json
 {
   "mcpServers": {
-    "memory-layer": {
+    "runtime-memory": {
       "command": "mem",
       "args": ["serve", "--mcp"]
     }
@@ -163,7 +182,7 @@ All agents share the same memory store. Memories created in Claude Code appear i
 ```json
 {
   "mcpServers": {
-    "memory-layer": {
+    "runtime-memory": {
       "command": "mem",
       "args": ["serve", "--mcp"]
     }
@@ -175,7 +194,7 @@ All agents share the same memory store. Memories created in Claude Code appear i
 ```json
 {
   "mcpServers": {
-    "memory-layer": {
+    "runtime-memory": {
       "command": "mem",
       "args": ["serve", "--mcp"]
     }
@@ -225,6 +244,9 @@ The `mem install-plugin` command creates:
 /recall <query>                  # Search memories
 /memories                        # List all memories
 /outcome <id> worked|failed      # Record feedback
+/audit                           # Periodic look at the store
+/review                          # Optional labels (retrieval ignores them)
+/review approve <id>             # Set the approved label
 /forget <id>                     # Archive a memory
 /memory-context                  # Get project context
 ```
@@ -336,6 +358,11 @@ failures and no successes. One failure is not enough, because it may have been
 blamed on the wrong memory. The memory is retrieved again once its failures
 have faded.
 
+New memories are stored, ranked by outcome, and usable right away. Notes from a
+repository, tool output, or ingest are tagged low-trust so `mem audit` can list
+them. `mem review` can label a memory; retrieval ignores the label. Archive a
+memory to remove it.
+
 To change these values, see `RetrievalConfig.outcome_model` and
 `RetrievalConfig.failure_gate`.
 
@@ -380,19 +407,20 @@ scoring if you tuned for them.
 
 ### Category routing
 
-`CategoryRouter` maps query wording to a category, but no search path calls it.
-It is available to callers that want to pass `category=` themselves.
+`CategoryRouter` is deprecated as active routing. It still exists and is tested,
+but no search path calls it. Pass `category=` yourself if you want a category
+filter.
 
 ## Results
 
-After 12 weeks of use:
+The 4.0 ranking was rebuilt from pre-registered evaluation runs. Details are in
+[CHANGELOG.md](CHANGELOG.md) for 4.0.0 and 4.0.1.
 
-| Metric | Improvement |
-|--------|-------------|
-| Retrieval precision | 70% → 90% |
-| Session start context | 54% token savings |
-| Post-compaction recovery | 84% token savings |
-| Search latency (P95) | <150ms |
+A table previously here (retrieval precision 70% to 90%, session-start and
+post-compaction token savings after 12 weeks) came from the 3.x scorer. That
+scorer let frequency compound and let a memory that failed every time hold a
+top-8 place. 4.0 removed those behaviours. Those figures are not current 4.x
+results.
 
 ## Configuration
 
@@ -400,8 +428,11 @@ After 12 weeks of use:
 
 | Variable | Description | Default |
 |----------|-------------|---------|
-| `ANTHROPIC_API_KEY` | For LLM-based extraction | Required for extraction features |
-| `RUNTIME_MEMORY_EXTRACTION_MODEL` | Claude model for extraction | `claude-sonnet-5`; `claude-haiku-5-5` costs about a seventeenth as much |
+| `OPENAI_API_KEY` / `OPENROUTER_API_KEY` | OpenAI-compatible extraction | Required for the default backend |
+| `ANTHROPIC_API_KEY` | Anthropic extraction | Required when `RUNTIME_MEMORY_EXTRACTION_PROVIDER=anthropic` |
+| `RUNTIME_MEMORY_EXTRACTION_MODEL` | Extraction model id | `gpt-4o-mini` |
+| `RUNTIME_MEMORY_EXTRACTION_PROVIDER` | `openai` (default), `anthropic`, or `auto` | `openai`. `auto` uses Anthropic only for Claude model ids |
+| `RUNTIME_MEMORY_EXTRACTION_BASE_URL` | Chat Completions base URL | `https://api.openai.com/v1` |
 | `RUNTIME_MEMORY_DB` | Database location, read by the CLI, the MCP server and the Hermes provider | `~/.runtime-memory/memories.db` |
 | `RUNTIME_MEMORY_ENV` | Environment (development/testing/production) | development |
 | `RUNTIME_MEMORY_LOG_LEVEL` | Logging level | WARNING |
@@ -422,7 +453,7 @@ Variables set with the pre-3.0 prefix `MEMORY_LAYER_` are still read, under thei
 ## Project structure
 
 ```
-memory-layer/
+runtime-memory/
 ├── src/runtime_memory/
 │   ├── core/           # Storage, retrieval, models, config, resilience
 │   ├── extraction/     # LLM-based memory extraction
@@ -464,6 +495,9 @@ ruff check src tests
 mypy src
 ```
 
+GitHub Actions runs pytest on Python 3.11 and 3.12. Ruff and mypy are in the
+workflow but are not required to pass yet.
+
 ## License
 
 MIT
@@ -484,4 +518,7 @@ Runtime Memory was inspired by studying 11 existing AI memory systems:
 
 And thank you to Anthropic for CLAUDE.md - the right foundation for project memory.
 
-The key insight: none of these systems learn from outcomes. Runtime Memory adds a feedback loop so memories that actually help rise to the top.
+Most of these systems store and retrieve. A few, including Roampal, also weight
+memories by whether they helped. Runtime Memory does that too: among memories
+relevant to a query, those with a better record rank higher, and a memory that
+keeps failing is left out of retrieval.

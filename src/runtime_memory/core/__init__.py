@@ -76,7 +76,9 @@ from runtime_memory.core.models import (
     MemoryResponse,
     MemoryScope,
     MemorySource,
+    MemoryTrust,
     MemoryUpdate,
+    ReviewStatus,
     Outcome,
     OutcomeRecord,
     SearchQuery,
@@ -121,6 +123,8 @@ __all__ = [
     "MemoryCategory",
     "MemoryScope",
     "MemorySource",
+    "MemoryTrust",
+    "ReviewStatus",
     "Outcome",
     "OUTCOME_SCORE_ADJUSTMENTS",
     # Dataclasses

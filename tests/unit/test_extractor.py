@@ -31,8 +31,10 @@ class TestExtractionConfig:
     def test_default_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test default configuration values."""
         monkeypatch.delenv("RUNTIME_MEMORY_EXTRACTION_MODEL", raising=False)
+        monkeypatch.delenv("RUNTIME_MEMORY_EXTRACTION_PROVIDER", raising=False)
         config = ExtractionConfig()
-        assert config.model == "claude-sonnet-5"
+        assert config.model == "gpt-4o-mini"
+        assert config.provider == "openai"
         assert config.max_tokens == 16000
         assert config.temperature == 0.1
         assert config.rate_limit_rpm == 50
@@ -73,21 +75,21 @@ class TestExtractionModelFromEnvironment:
     def test_blank_value_keeps_the_default(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("RUNTIME_MEMORY_EXTRACTION_MODEL", "  ")
 
-        assert ExtractionConfig().model == "claude-sonnet-5"
+        assert ExtractionConfig().model == "gpt-4o-mini"
 
     def test_explicit_model_wins(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("RUNTIME_MEMORY_EXTRACTION_MODEL", "claude-haiku-5-5")
 
-        assert ExtractionConfig(model="claude-sonnet-5").model == "claude-sonnet-5"
+        assert ExtractionConfig(model="gpt-4o-mini").model == "gpt-4o-mini"
 
     def test_read_when_the_config_is_made(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A long-running daemon picks up a changed value for its next extraction."""
         monkeypatch.setenv("RUNTIME_MEMORY_EXTRACTION_MODEL", "claude-haiku-5-5")
         first = ExtractionConfig()
-        monkeypatch.setenv("RUNTIME_MEMORY_EXTRACTION_MODEL", "claude-sonnet-5")
+        monkeypatch.setenv("RUNTIME_MEMORY_EXTRACTION_MODEL", "gpt-4o-mini")
 
         assert first.model == "claude-haiku-5-5"
-        assert ExtractionConfig().model == "claude-sonnet-5"
+        assert ExtractionConfig().model == "gpt-4o-mini"
 
     @pytest.mark.asyncio
     async def test_api_call_uses_the_model(self, monkeypatch: pytest.MonkeyPatch) -> None:

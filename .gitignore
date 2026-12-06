@@ -72,3 +72,12 @@ Thumbs.db
 
 # Memory Layer specific
 ~/.memory-layer/
+
+# Local-only working files (not published)
+.beads/
+docs/stack-setup.md
+docs/dogfood-report-draft.md
+docs/evaluations.md
+docs/trust.md
+docs/runtime-notes-page.md
+scripts/rerun-evals

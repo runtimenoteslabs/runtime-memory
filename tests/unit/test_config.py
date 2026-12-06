@@ -162,10 +162,11 @@ class TestExtractionConfig:
     def test_default_values(self):
         """Test default extraction configuration."""
         config = ExtractionConfig()
-        assert "claude" in config.model.lower() or "haiku" in config.model.lower()
-        assert config.max_tokens == 1000
-        assert config.temperature == 0.0
+        assert config.model == "gpt-4o-mini"
+        assert config.max_tokens == 16000
+        assert config.temperature == 0.1
         assert config.max_retries == 3
+        assert config.provider == "openai"
 
     def test_temperature_validation(self):
         """Test temperature validation."""
