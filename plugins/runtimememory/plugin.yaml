@@ -1,0 +1,6 @@
+name: runtimememory
+version: 1.0.0
+description: "Runtime Memory - local SQLite memory with hybrid retrieval and outcome-based learning, shared across Claude Code, MCP clients and Hermes."
+requires_env: []
+hooks:
+  - on_session_end

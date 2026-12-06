@@ -49,9 +49,25 @@ All notable changes to Runtime Memory will be documented in this file.
 - **`mem stats` shows extraction model, provider, and estimated USD** from
   Hermes trace token counts using published price tables
   (`claude-sonnet-5`, `claude-haiku-5-5`). Unknown models show tokens only.
+- **Hermes directory plugin** at `plugins/runtimememory/`. Copy it to
+  `$HERMES_HOME/plugins/runtimememory/` and run `hermes memory setup
+  runtimememory`. The `hermes_agent.memory_providers` entry point remains for
+  owner-managed environments.
 
 ### Fixed
 
+- **Hermes project scope uses the session working directory.** Recall and
+  writes follow `RUNTIME_MEMORY_PROJECT` when that variable is set, otherwise
+  the last component of Hermes' session `cwd`. When Hermes omits `cwd`
+  (one-shot `hermes -z` does not pass it even with `--in`), the process
+  working directory is used, matching `mem add`. Hermes always passes
+  `agent_workspace="hermes"` as a profile identity; that string is no longer
+  treated as a project name, so notes stored from `mem add` in a checkout
+  (tagged with that directory's name) are visible to the provider.
+- **Hermes directory plugin exposes tools before `initialize`.** Hermes
+  `add_provider()` reads `get_tool_schemas()` first. The drop-in now returns
+  `runtimememory_remember` / `_recall` / `_outcome` / `_stats` at that point
+  so one-shot sessions can call them.
 - **Four tests that failed without optional extras.**
   `get_embedding_provider("local")` is asserted as `LocalEmbeddingProvider` or
   `NullEmbeddingProvider` depending on whether `sentence-transformers` is

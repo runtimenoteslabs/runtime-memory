@@ -35,6 +35,19 @@ claude
 
 From the next session on, Claude Code loads relevant memories when it starts.
 
+### Hermes Agent
+
+On a current Hermes install, copy the directory plugin and run setup:
+
+```bash
+git clone https://github.com/runtimenoteslabs/runtime-memory.git
+cp -R runtime-memory/plugins/runtimememory ~/.hermes/plugins/runtimememory
+hermes memory setup runtimememory
+```
+
+See [docs/hermes.md](docs/hermes.md) for configuration, tools and the owner-managed
+entry-point install.
+
 ---
 
 ## Daily use

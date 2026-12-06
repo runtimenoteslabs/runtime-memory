@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import tomllib
+import types
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,11 @@ from runtime_memory.extraction.extractor import ExtractionResult, MemoryExtracto
 from runtime_memory.hermes import RuntimeMemoryProvider, register
 from runtime_memory.hermes._base import RecallStatus, is_trivial_prompt
 from runtime_memory.hermes.bridge import DEFAULT_TIMEOUT, run_sync, spawn
-from runtime_memory.hermes.provider import PROVIDER_NAME, _embedding_provider_name
+from runtime_memory.hermes.provider import (
+    PROVIDER_NAME,
+    _embedding_provider_name,
+    _resolve_project,
+)
 from runtime_memory.hermes.trace import TRACE_ENV_VAR, TraceWriter, summarize
 
 
@@ -39,9 +44,10 @@ def provider(tmp_path, monkeypatch):
     monkeypatch.setenv("RUNTIME_MEMORY_DB", str(tmp_path / "memories.db"))
     monkeypatch.setenv("RUNTIME_MEMORY_EMBEDDING", "mock")
     monkeypatch.delenv(TRACE_ENV_VAR, raising=False)
+    monkeypatch.delenv("RUNTIME_MEMORY_PROJECT", raising=False)
 
     instance = RuntimeMemoryProvider()
-    instance.initialize("session-1", agent_context="primary")
+    instance.initialize("session-1", agent_context="primary", cwd=str(tmp_path))
     yield instance
     instance.shutdown()
 
@@ -176,16 +182,36 @@ class TestLifecycle:
         assert instance.is_available() is False
         assert "RUNTIME_MEMORY_DB" in instance.unavailable_reason()
 
-    def test_workspace_becomes_project(self, tmp_path, monkeypatch):
-        """Memories are scoped to the workspace directory name."""
+    def test_session_cwd_becomes_project(self, tmp_path, monkeypatch):
+        """Memories are scoped to Hermes' session cwd, not agent_workspace."""
         monkeypatch.setenv("RUNTIME_MEMORY_DB", str(tmp_path / "m.db"))
         monkeypatch.setenv("RUNTIME_MEMORY_EMBEDDING", "mock")
         monkeypatch.delenv("RUNTIME_MEMORY_PROJECT", raising=False)
 
         instance = RuntimeMemoryProvider()
-        instance.initialize("s", agent_workspace="/home/user/my-project")
+        instance.initialize(
+            "s",
+            agent_workspace="hermes",
+            cwd="/home/user/my-project",
+        )
         try:
             assert instance._project == "my-project"
+        finally:
+            instance.shutdown()
+
+    def test_missing_session_cwd_uses_process_cwd(self, tmp_path, monkeypatch):
+        """One-shot hermes -z does not pass cwd; --in only chdirs."""
+        monkeypatch.setenv("RUNTIME_MEMORY_DB", str(tmp_path / "m.db"))
+        monkeypatch.setenv("RUNTIME_MEMORY_EMBEDDING", "mock")
+        monkeypatch.delenv("RUNTIME_MEMORY_PROJECT", raising=False)
+        work = tmp_path / "memory-layer"
+        work.mkdir()
+        monkeypatch.chdir(work)
+
+        instance = RuntimeMemoryProvider()
+        instance.initialize("s", agent_workspace="hermes")
+        try:
+            assert instance._project == "memory-layer"
         finally:
             instance.shutdown()
 
@@ -209,6 +235,48 @@ class TestLifecycle:
 
         assert provider._session_id == "session-2"
         assert provider._last_ids == []
+
+
+class TestProjectScope:
+    """Project name comes from RUNTIME_MEMORY_PROJECT or Hermes session cwd."""
+
+    def test_env_wins_over_cwd(self, monkeypatch):
+        monkeypatch.setenv("RUNTIME_MEMORY_PROJECT", "forced")
+        assert _resolve_project(cwd="/work/memory-layer") == "forced"
+
+    def test_cwd_directory_name(self, monkeypatch):
+        monkeypatch.delenv("RUNTIME_MEMORY_PROJECT", raising=False)
+        assert _resolve_project(cwd="/work/memory-layer") == "memory-layer"
+
+    def test_trailing_slash_cwd(self, monkeypatch):
+        monkeypatch.delenv("RUNTIME_MEMORY_PROJECT", raising=False)
+        assert _resolve_project(cwd="/work/memory-layer/") == "memory-layer"
+
+    def test_empty_env_falls_through_to_cwd(self, monkeypatch):
+        monkeypatch.setenv("RUNTIME_MEMORY_PROJECT", "  ")
+        assert _resolve_project(cwd="/work/memory-layer") == "memory-layer"
+
+    def test_missing_cwd_uses_process_cwd(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("RUNTIME_MEMORY_PROJECT", raising=False)
+        work = tmp_path / "acme"
+        work.mkdir()
+        monkeypatch.chdir(work)
+        assert _resolve_project(cwd=None) == "acme"
+        assert _resolve_project(cwd="") == "acme"
+
+    def test_explicit_cwd_beats_process_cwd(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("RUNTIME_MEMORY_PROJECT", raising=False)
+        work = tmp_path / "acme"
+        work.mkdir()
+        monkeypatch.chdir(work)
+        assert _resolve_project(cwd="/work/memory-layer") == "memory-layer"
+
+    def test_dot_cwd_uses_process_cwd(self, tmp_path, monkeypatch):
+        monkeypatch.delenv("RUNTIME_MEMORY_PROJECT", raising=False)
+        work = tmp_path / "acme"
+        work.mkdir()
+        monkeypatch.chdir(work)
+        assert _resolve_project(cwd=".") == "acme"
 
 
 # =============================================================================
@@ -1359,3 +1427,57 @@ class TestRegistration:
         assert group[PROVIDER_NAME] == "runtime_memory.hermes"
         assert (root / "src" / "runtime_memory" / "hermes" / "__init__.py").exists()
         assert (root / "src" / "runtime_memory" / "hermes" / "plugin.yaml").exists()
+
+    def test_directory_plugin_is_discoverable(self):
+        """The drop-in under plugins/runtimememory/ matches Hermes' directory heuristic.
+
+        Hermes reads the first 8 KiB of __init__.py without importing it, and
+        only treats the folder as a memory provider when that text mentions
+        MemoryProvider or register_memory_provider.
+        """
+        root = Path(__file__).resolve().parents[2]
+        plugin = root / "plugins" / "runtimememory"
+        init = (plugin / "__init__.py").read_text(encoding="utf-8")[:8192]
+        manifest = (plugin / "plugin.yaml").read_text(encoding="utf-8")
+        project = tomllib.loads((plugin / "pyproject.toml").read_text(encoding="utf-8"))
+
+        assert "MemoryProvider" in init
+        assert "register_memory_provider" in init
+        assert "name: runtimememory" in manifest
+        assert "runtime-memory" in project["project"]["dependencies"]
+        source = project["tool"]["uv"]["sources"]["runtime-memory"]
+        assert "git" in source
+        assert "path" not in source
+        assert (plugin / "README.md").is_file()
+
+    def test_directory_plugin_exposes_tools_before_initialize(self, monkeypatch):
+        """Hermes add_provider() reads get_tool_schemas() before initialize()."""
+        plugin_path = Path(__file__).resolve().parents[2] / "plugins" / "runtimememory" / "__init__.py"
+        agent_mod = types.ModuleType("agent")
+        mp_mod = types.ModuleType("agent.memory_provider")
+
+        class MemoryProvider:
+            pass
+
+        class RecallStatus:
+            pass
+
+        mp_mod.MemoryProvider = MemoryProvider
+        mp_mod.RecallStatus = RecallStatus
+        agent_mod.memory_provider = mp_mod
+        monkeypatch.setitem(sys.modules, "agent", agent_mod)
+        monkeypatch.setitem(sys.modules, "agent.memory_provider", mp_mod)
+
+        spec = importlib.util.spec_from_file_location("runtimememory_dir_plugin", plugin_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        plugin = mod.RuntimeMemoryPlugin()
+        names = {schema["name"] for schema in plugin.get_tool_schemas()}
+
+        assert plugin._impl is None
+        assert "runtimememory_recall" in names
+        assert "runtimememory_remember" in names
+        assert "runtimememory_outcome" in names
+        assert "runtimememory_stats" in names

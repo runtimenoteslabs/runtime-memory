@@ -11,49 +11,53 @@ already use, so a fact learned in one tool is available in the others.
 
 ## Install
 
-Runtime Memory runs in-process as a Hermes memory provider, so install it into the
-Python environment Hermes itself runs in.
+Runtime Memory runs in-process as a Hermes memory provider. On a current
+Hermes install (PM-managed), copy the directory plugin and let
+`hermes memory setup` prepare the package:
 
 ```bash
-# Find the environment Hermes runs in
-realpath "$(command -v hermes)"
-
-# Install into it (adjust the path to match)
-~/.hermes/hermes-agent/venv/bin/python -m pip install runtime-memory
-
-# Activate it
-hermes config set memory.provider runtimememory
+git clone https://github.com/runtimenoteslabs/runtime-memory.git
+cp -R runtime-memory/plugins/runtimememory ~/.hermes/plugins/runtimememory
+hermes memory setup runtimememory
 ```
+
+That places the provider at `$HERMES_HOME/plugins/runtimememory/`, installs
+`runtime-memory` from GitHub into Hermes' environment, and sets
+`memory.provider: runtimememory`. Restart Hermes, or run `/reset`.
 
 The distribution is `runtime-memory` and it imports as `runtime_memory`. The
 GitHub repository is `runtimenoteslabs/runtime-memory`. An unrelated package
-holds `memory-layer` on PyPI, so `pip install memory-layer` does not install
-this project.
+holds `memory-layer` on PyPI, so `pip install memory-layer` installs that
+stub.
 
-Restart Hermes, or run `/reset`. Hermes finds the provider through the
-`hermes_agent.memory_providers` entry point, so you do not edit its code or
-config files by hand. Once installed, `hermes memory setup` lists `runtimememory`.
+The base install adds `aiosqlite`, `numpy` and `watchdog`. For semantic search,
+add the embedding extra to the plugin's `pyproject.toml` dependencies
+(`runtime-memory[embedding]`), then run `hermes memory setup runtimememory`
+again.
 
-The base install adds `aiosqlite`, `numpy`, and `watchdog`. For semantic search,
-add the embedding extra:
-
-```bash
-~/.hermes/hermes-agent/venv/bin/python -m pip install \
-    'runtime-memory[embedding]'
-```
-
-Without the extra, retrieval uses only the BM25 half of the hybrid, and the
-provider logs a warning at startup naming the interpreter to install into. With
-it, the embedding model starts loading on its own thread when the provider starts,
-which takes about 15 seconds. Hermes waits 8 seconds for a recall, so until the
-model is ready a recall searches by keyword instead of making the turn wait. In a
-one-shot session (`hermes -z`) that is usually the first recall. The startup line
-reports which search you have, `search=hybrid` or `search=keyword`, and every
-recall in the evaluation trace reports which it used.
+Without the extra, retrieval uses the BM25 half of the hybrid, and the
+provider logs a warning at startup naming the interpreter. With it, the
+embedding model starts loading on its own thread when the provider starts,
+which takes about 15 seconds. Hermes waits 8 seconds for a recall, so until
+the model is ready a recall searches by keyword instead of making the turn
+wait. In a one-shot session (`hermes -z`) that is usually the first recall.
+The startup line reports which search you have, `search=hybrid` or
+`search=keyword`, and every recall in the evaluation trace reports which it
+used.
 
 If the Hermes environment already holds memories embedded by a different model,
 keep using that model. Mixing embedding models in one store leaves the older
 vectors unmatched by semantic search, though BM25 still finds them.
+
+Owner-managed environments (Nix, or a venv you already pip-install into) can
+activate the same provider through the `hermes_agent.memory_providers` entry
+point:
+
+```bash
+python -m pip install \
+  "runtime-memory @ git+https://github.com/runtimenoteslabs/runtime-memory.git"
+hermes config set memory.provider runtimememory
+```
 
 ## Configuration
 
@@ -68,7 +72,7 @@ beyond the provider name.
 | `RUNTIME_MEMORY_MIN_SCORE` | `0.0` | Floor on the combined score for injection |
 | `RUNTIME_MEMORY_RELEVANCE_POOL_FACTOR` | `2` | Two-stage recall, see below |
 | `RUNTIME_MEMORY_CONFLICT_COUNTERPARTS` | `3` | Contradicting memories added below a recall, see Outcome feedback |
-| `RUNTIME_MEMORY_PROJECT` | workspace name | Project scope for memories |
+| `RUNTIME_MEMORY_PROJECT` | session cwd's last component, else process cwd | Project scope. Hermes' session `cwd` when present; otherwise the process working directory. Set this variable to override |
 | `RUNTIME_MEMORY_MIRROR_WRITES` | `true` | Mirror built-in memory writes |
 | `RUNTIME_MEMORY_EXTRACT_ON_END` | `false` | Extract memories at session end |
 | `RUNTIME_MEMORY_EXTRACTION_MODEL` | `gpt-4o-mini` | Extraction model id, see How memories are written |
@@ -77,6 +81,11 @@ beyond the provider name.
 | `RUNTIME_MEMORY_SESSION_OUTCOMES` | `true` | Record the session's test verdict at session end, see Outcome feedback |
 | `RUNTIME_MEMORY_ASK_CITATIONS` | `true` | Ask the agent to name the memories it uses |
 | `RUNTIME_MEMORY_HERMES_TRACE` | `hermes-trace.jsonl` beside the store | Path for the trace, or `off` |
+
+Project scope matches `mem add` in that directory: the last component of the
+session working directory. When Hermes omits `cwd` (one-shot `hermes -z` today),
+the process working directory is used, so `hermes --in DIR -z` still scopes to
+`DIR`. `RUNTIME_MEMORY_PROJECT` overrides it.
 
 Recall runs in two stages. The `recall_limit x factor` memories most relevant to
 the message form a pool, a memory with no relevance at all never enters it, and

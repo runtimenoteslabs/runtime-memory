@@ -291,18 +291,19 @@ Runtime Memory can serve as Hermes Agent's memory provider, replacing its capped
 note file with retrieval over the same store Claude Code and MCP clients use.
 
 ```bash
-# Install into the environment Hermes runs in
-~/.hermes/hermes-agent/venv/bin/python -m pip install "runtime-memory[embedding,extraction]"
-
-hermes config set memory.provider runtimememory
+git clone https://github.com/runtimenoteslabs/runtime-memory.git
+cp -R runtime-memory/plugins/runtimememory ~/.hermes/plugins/runtimememory
+hermes memory setup runtimememory
 ```
 
-Without the `embedding` extra in Hermes' own environment, the provider searches by
-keyword only and logs a warning that names the interpreter.
+That is the path for a current PM-managed Hermes install. Owner-managed
+environments can `pip install` this package into the Hermes interpreter and
+run `hermes config set memory.provider runtimememory`; Hermes then finds the
+provider through the `hermes_agent.memory_providers` entry point.
 
-Hermes finds the provider through the `hermes_agent.memory_providers` entry
-point, so you do not edit its code or config files by hand. See
-[docs/hermes.md](https://github.com/runtimenoteslabs/runtime-memory/blob/main/docs/hermes.md) for configuration, the tool surface, and the
+Without the `embedding` extra in Hermes' own environment, the provider searches by
+keyword only and logs a warning that names the interpreter. See
+[docs/hermes.md](https://github.com/runtimenoteslabs/runtime-memory/blob/main/docs/hermes.md) for configuration, the tool surface and the
 evaluation trace format.
 
 ### Web UI

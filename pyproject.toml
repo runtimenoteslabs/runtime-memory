@@ -82,9 +82,9 @@ dev = [
 mem = "runtime_memory.cli.main:cli"
 rmem = "runtime_memory.cli.main:cli"
 
-# Hermes Agent discovers memory providers through this group, so installing this
-# package into a Hermes environment is enough to make it selectable with
-# `hermes config set memory.provider runtimememory`. The value must resolve to a
+# Hermes Agent also discovers this package through this group, for owner-managed
+# environments that pip-install into the Hermes interpreter. PM-managed installs
+# use the directory plugin at plugins/runtimememory/. The value must resolve to a
 # package: Hermes reads a provider's directory without importing it, and a bare
 # module has nowhere for the sibling plugin.yaml to live.
 [project.entry-points."hermes_agent.memory_providers"]

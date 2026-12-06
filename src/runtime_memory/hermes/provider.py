@@ -1,10 +1,12 @@
 """runtime-memory as a Hermes Agent memory provider.
 
-Hermes discovers this through the ``hermes_agent.memory_providers`` entry point
-and activates it with ``memory.provider: runtimememory``. Once active it replaces
-the built-in note files rather than supplementing them, so recall stops being a
-fixed block of text pasted into every prompt and becomes a per-turn retrieval
-against the same SQLite store Claude Code and the MCP clients already share.
+Hermes discovers this as a directory plugin under ``$HERMES_HOME/plugins/runtimememory/``
+(see ``plugins/runtimememory/`` in the repo) or through the
+``hermes_agent.memory_providers`` entry point. Activate it with
+``memory.provider: runtimememory``. Once active it replaces the built-in note
+files rather than supplementing them, so recall stops being a fixed block of
+text pasted into every prompt and becomes a per-turn retrieval against the same
+SQLite store Claude Code and the MCP clients already share.
 
 Two design choices are worth stating up front, because both differ from the
 built-in provider:
@@ -118,6 +120,37 @@ def _embedding_provider_name() -> str:
     return os.environ.get("RUNTIME_MEMORY_EMBEDDING") or "local"
 
 
+def _resolve_project(*, cwd: str | os.PathLike[str] | None = None) -> str | None:
+    """Project scope for this Hermes session.
+
+    ``RUNTIME_MEMORY_PROJECT`` wins when it is a non-empty value. Otherwise the
+    name is the last component of Hermes' session ``cwd``. Hermes one-shot
+    (``hermes -z``) currently omits ``cwd`` even when ``--in`` has already
+    changed the process directory, so a missing ``cwd`` falls back to
+    ``Path.cwd()``. That matches ``mem add``. Hermes also passes
+    ``agent_workspace="hermes"`` as a profile identity; that is not a project
+    name and is ignored.
+    """
+    raw = os.environ.get("RUNTIME_MEMORY_PROJECT")
+    if raw is not None and raw.strip():
+        return raw.strip()
+    if cwd in (None, ""):
+        try:
+            cwd = Path.cwd()
+        except OSError:
+            return None
+    candidate = Path(cwd).expanduser()
+    name = candidate.name
+    if not name or name in {".", ".."}:
+        try:
+            name = candidate.resolve().name
+        except OSError:
+            return None
+    if not name or name in {".", ".."}:
+        return None
+    return name
+
+
 class RuntimeMemoryProvider(MemoryProvider):
     """Hermes memory provider backed by a local Runtime Memory engine."""
 
@@ -190,7 +223,8 @@ class RuntimeMemoryProvider(MemoryProvider):
         Args:
             session_id: The Hermes session this provider instance serves.
             **kwargs: Hermes context. ``agent_context`` gates writes;
-                ``agent_workspace`` scopes memories to a project.
+                ``cwd`` is the session working directory used for project scope.
+                When Hermes omits ``cwd``, the process working directory is used.
         """
         from runtime_memory.core.engine import EngineConfig, MemoryEngine  # noqa: PLC0415
 
@@ -209,10 +243,7 @@ class RuntimeMemoryProvider(MemoryProvider):
                 )
                 self._extract_on_end = False
 
-        workspace = kwargs.get("agent_workspace")
-        self._project = os.environ.get("RUNTIME_MEMORY_PROJECT") or (
-            Path(workspace).name if workspace else None
-        )
+        self._project = _resolve_project(cwd=kwargs.get("cwd"))
 
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         config = EngineConfig(

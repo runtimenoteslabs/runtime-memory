@@ -1,8 +1,10 @@
 """runtime-memory as a Hermes Agent memory provider.
 
-Hermes finds this package through the ``hermes_agent.memory_providers`` entry
-point declared in ``pyproject.toml``, so installing runtime-memory into the Hermes
-environment is enough to make it selectable:
+On a PM-managed Hermes install, copy ``plugins/runtimememory/`` to
+``$HERMES_HOME/plugins/runtimememory/`` and run ``hermes memory setup
+runtimememory``. Owner-managed environments can install this package into the
+Hermes interpreter and select it through the ``hermes_agent.memory_providers``
+entry point:
 
     pip install git+https://github.com/runtimenoteslabs/runtime-memory.git
     hermes config set memory.provider runtimememory

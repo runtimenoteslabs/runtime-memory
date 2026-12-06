@@ -1,0 +1,12 @@
+[project]
+name = "runtimememory"
+version = "1.0.0"
+description = "Hermes memory provider for Runtime Memory"
+requires-python = ">=3.11"
+dependencies = ["runtime-memory"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+runtime-memory = { git = "https://github.com/runtimenoteslabs/runtime-memory.git" }
