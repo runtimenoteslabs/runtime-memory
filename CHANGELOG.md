@@ -4,6 +4,8 @@ All notable changes to Runtime Memory will be documented in this file.
 
 ## [Unreleased]
 
+## [4.1.0] - 2026-12-07
+
 ### Changed
 
 - **GitHub repository is `runtimenoteslabs/runtime-memory`.** The previous
