@@ -344,6 +344,6 @@ rm ~/.runtime-memory/memories.db
 
 ## Getting help
 
-- Report issues: https://github.com/runtimenoteslabs/memory-layer/issues
+- Report issues: https://github.com/runtimenoteslabs/runtime-memory/issues
 - See all CLI options: `mem --help`
 - See command help: `mem <command> --help`

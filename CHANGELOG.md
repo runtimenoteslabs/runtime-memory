@@ -2,6 +2,16 @@
 
 All notable changes to Runtime Memory will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- **GitHub repository is `runtimenoteslabs/runtime-memory`.** The previous
+  URL `runtimenoteslabs/memory-layer` redirects. Stars, issues, releases and
+  clones of the old URL are unchanged. The PyPI package remains
+  `runtime-memory`; `pip install memory-layer` still installs an unrelated
+  stub.
+
 ## [4.0.1] - 2026-10-11
 
 ### Added
@@ -472,10 +482,10 @@ so nothing installed from there is affected.
 - Production hardening: a custom exception hierarchy with readable messages,
   configuration handling, and observability.
 
-[3.1.0]: https://github.com/runtimenoteslabs/memory-layer/releases/tag/v3.1.0
-[3.0.0]: https://github.com/runtimenoteslabs/memory-layer/releases/tag/v3.0.0
-[2.2.2]: https://github.com/runtimenoteslabs/memory-layer/releases/tag/v2.2.2
-[2.2.1]: https://github.com/runtimenoteslabs/memory-layer/releases/tag/v2.2.1
-[2.2.0]: https://github.com/runtimenoteslabs/memory-layer/releases/tag/v2.2.0
-[2.1.1]: https://github.com/runtimenoteslabs/memory-layer/releases/tag/v2.1.1
-[2.1.0]: https://github.com/runtimenoteslabs/memory-layer/releases/tag/v2.1.0
+[3.1.0]: https://github.com/runtimenoteslabs/runtime-memory/releases/tag/v3.1.0
+[3.0.0]: https://github.com/runtimenoteslabs/runtime-memory/releases/tag/v3.0.0
+[2.2.2]: https://github.com/runtimenoteslabs/runtime-memory/releases/tag/v2.2.2
+[2.2.1]: https://github.com/runtimenoteslabs/runtime-memory/releases/tag/v2.2.1
+[2.2.0]: https://github.com/runtimenoteslabs/runtime-memory/releases/tag/v2.2.0
+[2.1.1]: https://github.com/runtimenoteslabs/runtime-memory/releases/tag/v2.1.1
+[2.1.0]: https://github.com/runtimenoteslabs/runtime-memory/releases/tag/v2.1.0

@@ -90,11 +90,11 @@ rmem = "runtime_memory.cli.main:cli"
 runtimememory = "runtime_memory.hermes"
 
 [project.urls]
-Homepage = "https://github.com/runtimenoteslabs/memory-layer"
-Documentation = "https://github.com/runtimenoteslabs/memory-layer#readme"
-Repository = "https://github.com/runtimenoteslabs/memory-layer"
-Issues = "https://github.com/runtimenoteslabs/memory-layer/issues"
-Changelog = "https://github.com/runtimenoteslabs/memory-layer/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/runtimenoteslabs/runtime-memory"
+Documentation = "https://github.com/runtimenoteslabs/runtime-memory#readme"
+Repository = "https://github.com/runtimenoteslabs/runtime-memory"
+Issues = "https://github.com/runtimenoteslabs/runtime-memory/issues"
+Changelog = "https://github.com/runtimenoteslabs/runtime-memory/blob/main/CHANGELOG.md"
 
 [tool.hatch.version]
 path = "src/runtime_memory/__init__.py"

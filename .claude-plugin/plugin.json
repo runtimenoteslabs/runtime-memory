@@ -4,7 +4,7 @@
   "version": "4.0.1",
   "author": "runtimenoteslabs",
   "license": "MIT",
-  "repository": "https://github.com/runtimenoteslabs/memory-layer",
+  "repository": "https://github.com/runtimenoteslabs/runtime-memory",
   "keywords": [
     "memory",
     "learning",

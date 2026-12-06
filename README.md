@@ -2,7 +2,7 @@
 
 Persistent memory for AI coding agents with outcome-based learning.
 
-> **New to Runtime Memory?** See the [User Guide](https://github.com/runtimenoteslabs/memory-layer/blob/main/USER_GUIDE.md) for an introduction to using Runtime Memory with Claude Code.
+> **New to Runtime Memory?** See the [User Guide](https://github.com/runtimenoteslabs/runtime-memory/blob/main/USER_GUIDE.md) for an introduction to using Runtime Memory with Claude Code.
 
 ## What it does
 
@@ -29,13 +29,13 @@ downloads an embedding model of about 100 MB and caches it.
 Or from source:
 
 ```bash
-pip install "runtime-memory[all] @ git+https://github.com/runtimenoteslabs/memory-layer.git"
+pip install "runtime-memory[all] @ git+https://github.com/runtimenoteslabs/runtime-memory.git"
 ```
 
 For development:
 
 ```bash
-git clone https://github.com/runtimenoteslabs/memory-layer.git
+git clone https://github.com/runtimenoteslabs/runtime-memory.git
 cd memory-layer
 pip install -e ".[dev]"
 ```
@@ -185,7 +185,7 @@ All agents share the same memory store. Memories created in Claude Code appear i
 
 ### Claude Code integration
 
-Runtime Memory integrates with Claude Code via hooks and skills. For a beginner-friendly walkthrough, see the [User Guide](https://github.com/runtimenoteslabs/memory-layer/blob/main/USER_GUIDE.md).
+Runtime Memory integrates with Claude Code via hooks and skills. For a beginner-friendly walkthrough, see the [User Guide](https://github.com/runtimenoteslabs/runtime-memory/blob/main/USER_GUIDE.md).
 
 **Installation:**
 
@@ -280,7 +280,7 @@ keyword only and logs a warning that names the interpreter.
 
 Hermes finds the provider through the `hermes_agent.memory_providers` entry
 point, so you do not edit its code or config files by hand. See
-[docs/hermes.md](https://github.com/runtimenoteslabs/memory-layer/blob/main/docs/hermes.md) for configuration, the tool surface, and the
+[docs/hermes.md](https://github.com/runtimenoteslabs/runtime-memory/blob/main/docs/hermes.md) for configuration, the tool surface, and the
 evaluation trace format.
 
 ### Web UI
@@ -410,7 +410,7 @@ After 12 weeks of use:
 
 Variables set with the pre-3.0 prefix `MEMORY_LAYER_` are still read, under their
 `RUNTIME_MEMORY_` names. The Hermes provider's own settings are in
-[docs/hermes.md](https://github.com/runtimenoteslabs/memory-layer/blob/main/docs/hermes.md).
+[docs/hermes.md](https://github.com/runtimenoteslabs/runtime-memory/blob/main/docs/hermes.md).
 
 ### Data location
 
